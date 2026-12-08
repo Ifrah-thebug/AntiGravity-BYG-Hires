@@ -138,7 +138,9 @@ function useConsoleProvider() {
 function buildActivationEmailHtml({ name, talentName, activationUrl, bookingContext }) {
   const greeting = name ? `Hi ${name},` : 'Hi,';
   let bookingLine = 'Your intro call is booked.';
-  if (bookingContext === 'discovery') {
+  if (bookingContext === 'signup') {
+    bookingLine = 'Thanks for signing up to BYG Hires.';
+  } else if (bookingContext === 'discovery') {
     bookingLine = 'Your discovery call is booked.';
   } else if (talentName) {
     bookingLine = `Your intro with <strong>${talentName}</strong> is booked.`;
@@ -150,14 +152,20 @@ function buildActivationEmailHtml({ name, talentName, activationUrl, bookingCont
 <body style="font-family: Montserrat, Arial, sans-serif; line-height: 1.6; color: #111; max-width: 560px; margin: 0 auto; padding: 24px;">
   ${buildEmailLogoHtml()}
   <p style="margin: 0 0 12px;">${greeting}</p>
-  <p style="margin: 0 0 12px;">${bookingLine} Activate your client account to manage intros and access your talent portal.</p>
+  <p style="margin: 0 0 12px;">${bookingLine} ${
+    bookingContext === 'signup'
+      ? 'Activate your client account to browse talent portfolios and request intros.'
+      : 'Activate your client account to manage intros and access your talent portal.'
+  }</p>
   <p style="margin: 24px 0;">
     ${buildEmailLinkButton(activationUrl, 'Activate account')}
   </p>
   ${buildEmailBrowserHintHtml()}
   <p style="margin: 0 0 8px; font-size: 13px; color: #666;">Or copy this link:</p>
   <p style="margin: 0 0 24px; font-size: 12px; word-break: break-all; color: #444;">${activationUrl}</p>
-  <p style="margin: 0; font-size: 12px; color: #888;">This link expires in 72 hours. If you did not book an intro, you can ignore this email.</p>
+  <p style="margin: 0; font-size: 12px; color: #888;">This link expires in 72 hours. If you did not ${
+    bookingContext === 'signup' ? 'sign up' : 'book an intro'
+  }, you can ignore this email.</p>
 </body>
 </html>`.trim();
 }
@@ -166,12 +174,15 @@ function buildActivationEmailHtml({ name, talentName, activationUrl, bookingCont
  * @param {{ to: string, name?: string, talentName?: string, token: string }} params
  * @returns {Promise<{ id: string, activationUrl: string, redirectedTo?: string }>}
  */
-async function sendClientActivationEmail({ to, name, talentName, token, bookingContext }) {
+async function sendClientActivationEmail({ to, name, talentName, token, bookingContext, nextPath }) {
   const intended = String(to || '').trim().toLowerCase();
   if (!intended) throw new Error('Recipient email is required');
 
   const recipient = resolveRecipient(intended);
-  const activationUrl = `${getAppPublicUrl()}/client/activate?token=${encodeURIComponent(token)}`;
+  const safeNext = typeof nextPath === 'string' && /^\/(?!\/)/.test(nextPath) ? nextPath : '';
+  const activationUrl = `${getAppPublicUrl()}/client/activate?token=${encodeURIComponent(token)}${
+    safeNext ? `&next=${encodeURIComponent(safeNext)}` : ''
+  }`;
   const subject = 'Activate your BYG Hires client account';
   const html = buildActivationEmailHtml({ name, talentName, activationUrl, bookingContext });
 

@@ -7,11 +7,16 @@ import { formatAuthError, routeAfterAuth } from '../lib/talentAuth';
 import { fetchLoginRoleHint, loginHintMessage } from '../lib/clientAuth';
 import { adminSignupConfigured } from '../lib/adminAuth';
 import { verifyAmbassadorCode } from '../lib/ambassadorApi';
+import { safeRedirectPath } from '../lib/safeRedirect';
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { signIn } = useAuth();
+  const redirectPath = safeRedirectPath(new URLSearchParams(location.search).get('redirect'));
+  const clientSignupLink = redirectPath
+    ? `/client/signup?redirect=${encodeURIComponent(redirectPath)}`
+    : '/client/signup';
   const [form, setForm] = useState({ email: '', password: '' });
   const [ambassadorCode, setAmbassadorCode] = useState('');
   const [error, setError] = useState('');
@@ -44,20 +49,21 @@ export default function LoginPage() {
     setError('');
     if (roleHint === 'unknown') {
       setError(
-        'This email is not registered. Please create a talent account, or activate your client account from the email we sent you.'
+        'This email is not registered. Create a free client account (hiring) or a talent account below.'
       );
       return;
     }
     if (roleHint === 'client_pending') {
       setError(
-        'This client account is not activated yet. Open the activation link in your intro or discovery email first.'
+        'This client account is not activated yet. Open the activation link we emailed you, or sign up again to get a new link.'
       );
       return;
     }
     setLoading(true);
     try {
       await signIn(form.email, form.password);
-      await routeAfterAuth(navigate);
+      if (redirectPath) navigate(redirectPath, { replace: true });
+      else await routeAfterAuth(navigate);
     } catch (err) {
       const base = formatAuthError(err);
       if (roleHint === 'unknown' || /invalid email or password/i.test(base)) {
@@ -65,7 +71,7 @@ export default function LoginPage() {
         const fresh = roleHint || (await fetchLoginRoleHint(form.email));
         if (fresh === 'unknown') {
           setError(
-            'This email is not registered. Please create a talent account, or activate your client account from the email we sent you.'
+            'This email is not registered. Create a free client account (hiring) or a talent account below.'
           );
         } else if (fresh === 'talent' || fresh === 'talent_pending') {
           setError('Talent account found, but the password is incorrect. Try again or use Forgot password.');
@@ -209,11 +215,16 @@ export default function LoginPage() {
 
           <div className="pt-4 border-t border-gray-100 space-y-2 text-center text-xs text-gray-500 font-medium">
             <p>
-              No account yet?{' '}
+              Hiring?{' '}
+              <Link to={clientSignupLink} className="text-red font-bold hover:underline">
+                Create a free client account
+              </Link>
+            </p>
+            <p>
+              Looking for work?{' '}
               <Link to="/talent/signup" className="text-red font-bold hover:underline">
                 Create a talent account
               </Link>
-              {' '}or activate as a client from your intro/discovery email.
             </p>
             <p>
               Booked an intro already?{' '}

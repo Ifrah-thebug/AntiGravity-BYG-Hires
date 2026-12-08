@@ -126,7 +126,7 @@ async function verifyActivationToken(token) {
     return {
       ok: false,
       code: 'TOKEN_EXPIRED',
-      message: 'This activation link has expired. Book another intro or contact support.',
+      message: 'This activation link has expired. Sign up again to get a new link, or contact support.',
     };
   }
 
@@ -290,7 +290,72 @@ async function sendPostBookingActivation({
   };
 }
 
+/**
+ * Self-serve client sign-up: create (or reuse) the client record and email an activation link.
+ * Refuses emails that already belong to a non-client account (talent/admin), so activation can
+ * never take over or re-role an existing login.
+ */
+async function startClientSignup({ email, name, company, nextPath }) {
+  if (!supabaseAdmin) {
+    throw Object.assign(new Error('Sign-up is not available right now.'), { code: 'NOT_CONFIGURED' });
+  }
+  const normalized = String(email || '').trim().toLowerCase();
+
+  const { data: existing, error: existingErr } = await supabaseAdmin
+    .from('clients')
+    .select('id, email, name, company, user_id, account_confirmed_at')
+    .eq('email', normalized)
+    .maybeSingle();
+  if (existingErr) throw existingErr;
+
+  if (existing && isClientActivated(mapClientRow(existing))) {
+    return { status: 'already_active' };
+  }
+
+  if (!existing?.user_id) {
+    const authUserId = await findAuthUserIdByEmail(normalized);
+    if (authUserId) {
+      throw Object.assign(
+        new Error('This email is already used by a BYG talent or team account. Please sign up with your work email.'),
+        { code: 'EMAIL_IN_USE' }
+      );
+    }
+  }
+
+  const now = new Date().toISOString();
+  let clientId = existing?.id;
+  if (clientId) {
+    const patch = { updated_at: now };
+    if (name && !existing.name) patch.name = name;
+    if (company && !existing.company) patch.company = company;
+    await updateClientRecord(clientId, patch);
+  } else {
+    const { data, error } = await supabaseAdmin
+      .from('clients')
+      .insert({ email: normalized, name: name || null, company: company || null, created_at: now, updated_at: now })
+      .select('id')
+      .single();
+    if (error) throw error;
+    clientId = data.id;
+  }
+
+  const token = await issueActivationToken(clientId);
+  const mailResult = await sendClientActivationEmail({
+    to: normalized,
+    name: name || existing?.name,
+    token,
+    bookingContext: 'signup',
+    nextPath,
+  });
+
+  return {
+    status: 'sent',
+    devActivationUrl: process.env.NODE_ENV !== 'production' ? mailResult.activationUrl : undefined,
+  };
+}
+
 module.exports = {
+  startClientSignup,
   getClientById,
   verifyActivationToken,
   completeClientActivation,

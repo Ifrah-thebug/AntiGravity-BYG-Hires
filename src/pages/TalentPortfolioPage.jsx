@@ -246,26 +246,24 @@ const TalentPortfolioPage = () => {
               <h1 className="font-black text-xl text-gray-900">{formatDisplayName(profile.name)}&apos;s portfolio</h1>
               <p className="text-sm text-gray-500 font-medium leading-relaxed">
                 {viewAccess.status === 'client_required'
-                  ? 'Portfolios are available to BYG hiring clients. Request an intro to get a free client account, or use a share link from the talent.'
-                  : "Sign in with your BYG client account to view this portfolio. New to BYG? Request an intro and we'll set up a free client account for you."}
+                  ? 'Portfolios are available to BYG hiring clients. Sign in with a client account to view this one.'
+                  : 'Create a free client account to view this portfolio and every other BYG talent portfolio. It takes a minute.'}
               </p>
             </div>
             {viewAccess.status !== 'client_required' && (
               <Link
-                to={`/login?redirect=${encodeURIComponent(`/talent/${profile.id}/portfolio`)}`}
+                to={`/client/signup?redirect=${encodeURIComponent(`/talent/${profile.id}/portfolio`)}`}
                 className="block w-full py-4 bg-black hover:bg-red text-white font-black text-sm uppercase tracking-widest rounded-2xl text-center transition-colors"
               >
-                Sign in as client
+                Create free client account
               </Link>
             )}
-            {canRequestIntro && (
-              <Link
-                to={`/request-intro?id=${profile.id}`}
-                className="block w-full py-4 border-2 border-black text-black hover:bg-black hover:text-white font-black text-sm uppercase tracking-widest rounded-2xl text-center transition-colors"
-              >
-                Request intro
-              </Link>
-            )}
+            <Link
+              to={`/login?redirect=${encodeURIComponent(`/talent/${profile.id}/portfolio`)}`}
+              className="block w-full py-4 border-2 border-black text-black hover:bg-black hover:text-white font-black text-sm uppercase tracking-widest rounded-2xl text-center transition-colors"
+            >
+              {viewAccess.status === 'client_required' ? 'Sign in with a client account' : 'I already have an account'}
+            </Link>
           </div>
         </div>
       </div>

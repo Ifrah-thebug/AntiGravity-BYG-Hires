@@ -25,6 +25,48 @@ const activateLimiter = rateLimit({
 
 router.use(activateLimiter);
 
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sign-up attempts. Please try again later.' },
+});
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** POST /api/client/signup — self-serve hiring client account (email activation). */
+router.post('/signup', signupLimiter, async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 200);
+    const company = String(req.body?.company || '').trim().slice(0, 160);
+    const nextPath = String(req.body?.next || '').trim().slice(0, 300);
+
+    if (!name || !email || !company) {
+      return res.status(400).json({ error: 'Name, work email and company are required.' });
+    }
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const result = await clientActivation.startClientSignup({ email, name, company, nextPath });
+    if (result.status === 'already_active') {
+      return res.status(409).json({
+        error: 'You already have a client account. Please sign in.',
+        code: 'ALREADY_ACTIVE',
+      });
+    }
+    return res.json({ ok: true, devActivationUrl: result.devActivationUrl });
+  } catch (err) {
+    if (err.code === 'EMAIL_IN_USE') {
+      return res.status(409).json({ error: err.message, code: err.code });
+    }
+    console.error('[client/signup]', err?.message || err);
+    return res.status(500).json({ error: 'Could not create your account. Please try again.' });
+  }
+});
+
 /** Validate activation token before showing password form. */
 router.get('/activate/verify', async (req, res) => {
   try {

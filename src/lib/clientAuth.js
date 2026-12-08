@@ -50,7 +50,7 @@ export function loginHintMessage(role) {
     return 'This email is registered as a hiring client. After sign-in you’ll go to your client dashboard.';
   }
   if (role === 'client_pending') {
-    return 'This email has a pending client account. Use the activation link from your intro email before logging in.';
+    return 'This email has a pending client account. Use the activation link we emailed you before logging in.';
   }
   if (role === 'talent') {
     return 'This email is registered as talent. After sign-in you’ll go to your talent portal or profile.';
@@ -59,7 +59,7 @@ export function loginHintMessage(role) {
     return 'This email started talent signup but the profile isn’t finished. Log in to continue setup, or use Forgot password if needed.';
   }
   if (role === 'unknown') {
-    return 'This email is not registered. Create a talent account, or activate a client account from your intro/discovery email.';
+    return 'This email is not registered. Hiring? Create a free client account below. Looking for work? Create a talent account.';
   }
   return '';
 }

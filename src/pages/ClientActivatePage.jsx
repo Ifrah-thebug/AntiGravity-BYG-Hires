@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, CheckCircle2, Lock, Mail } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { safeRedirectPath } from '../lib/safeRedirect';
 const API_BASE = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
 
 async function parseJson(resp) {
@@ -17,6 +18,7 @@ async function parseJson(resp) {
 export default function ClientActivatePage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
+  const nextPath = safeRedirectPath(searchParams.get('next'));
   const navigate = useNavigate();
   const { signIn } = useAuth();
 
@@ -96,7 +98,7 @@ export default function ClientActivatePage() {
 
       await signIn(data.email, password);
       setDone(true);
-      setTimeout(() => navigate('/client'), 1200);
+      setTimeout(() => navigate(nextPath || '/client'), 1200);
     } catch (err) {
       setSubmitError(err.message || 'Could not activate account.');
     } finally {
