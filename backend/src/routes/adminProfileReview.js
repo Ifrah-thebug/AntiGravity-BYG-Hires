@@ -5,11 +5,12 @@ const review = require('../services/profileReviewService');
 const router = express.Router();
 router.use(requireAdmin);
 
-/** GET /api/admin/profile-review/queue?status=pending_review */
+/** GET /api/admin/profile-review/queue?status=pending_review&q=name */
 router.get('/queue', async (req, res) => {
   try {
     const status = String(req.query.status || 'pending_review').trim();
-    const rows = await review.listReviewQueue({ status });
+    const search = String(req.query.q || '').trim();
+    const rows = await review.listReviewQueue({ status, search });
     return res.json({ profiles: rows });
   } catch (err) {
     console.error('[admin/profile-review/queue]', err?.message || err);

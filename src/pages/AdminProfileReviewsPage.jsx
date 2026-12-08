@@ -3,9 +3,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
+  Link2,
   ExternalLink,
   FileText,
   Mail,
@@ -23,6 +26,12 @@ import {
   fetchAdminReviewQueue,
   requestProfileChanges,
 } from '../lib/profileReview';
+import {
+  buildProfileMailto,
+  buildProfileShareText,
+  copyToClipboard,
+  publicProfileUrl,
+} from '../lib/profileShare';
 
 const QUEUE_TABS = [
   { id: 'pending_review', label: 'Pending' },
@@ -63,6 +72,53 @@ function formatWhen(iso) {
     return iso;
   }
 }
+
+function useCopyFeedback() {
+  const [copied, setCopied] = useState('');
+  const copy = async (key, text) => {
+    try {
+      await copyToClipboard(text);
+      setCopied(key);
+    } catch {
+      setCopied(`${key}:error`);
+    }
+    setTimeout(() => setCopied(''), 1800);
+  };
+  return [copied, copy];
+}
+
+const ShareActions = ({ talent }) => {
+  const [copied, copy] = useCopyFeedback();
+  const isLive = talent.directoryStatus === 'approved';
+  const btn =
+    'px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 hover:border-red/40';
+
+  return (
+    <div className="space-y-2">
+      <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Share with a client</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={btn} onClick={() => copy('text', buildProfileShareText(talent))}>
+          {copied === 'text' ? <Check size={12} className="text-green-600" /> : <Copy size={12} />}
+          {copied === 'text' ? 'Copied' : copied === 'text:error' ? 'Copy failed' : 'Copy profile'}
+        </button>
+        {isLive && (
+          <button type="button" className={btn} onClick={() => copy('link', publicProfileUrl(talent.id))}>
+            {copied === 'link' ? <Check size={12} className="text-green-600" /> : <Link2 size={12} />}
+            {copied === 'link' ? 'Link copied' : copied === 'link:error' ? 'Copy failed' : 'Copy link'}
+          </button>
+        )}
+        <a href={buildProfileMailto(talent)} className={btn}>
+          <Mail size={12} /> Email profile
+        </a>
+      </div>
+      {!isLive && (
+        <p className="text-[10px] text-gray-400 font-semibold">
+          Profile link is available once approved — copied text won&apos;t include a link until then.
+        </p>
+      )}
+    </div>
+  );
+};
 
 const ReviewModal = ({ talent, onClose, onDone }) => {
   const [issues, setIssues] = useState([]);
@@ -228,6 +284,8 @@ const ReviewModal = ({ talent, onClose, onDone }) => {
               )}
             </div>
 
+            <ShareActions talent={talent} />
+
             <div className="border-t border-gray-100 pt-6 space-y-4">
               <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">
                 {talent.directoryStatus === 'approved' ? 'Remove from directory — request changes' : 'Request changes'}
@@ -324,32 +382,46 @@ export default function AdminProfileReviewsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selected, setSelected] = useState(null);
+  const [copiedId, copyCard] = useCopyFeedback();
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const searching = debouncedSearch.length > 0;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchAdminReviewQueue(tab);
+      // A name search covers every status, so a profile isn't "missing" just because it sits in another tab.
+      const data = await fetchAdminReviewQueue(searching ? 'all' : tab, debouncedSearch);
       setRows(data.map(mapRow));
     } catch (err) {
       setError(err.message || 'Failed to load queue.');
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [tab, searching, debouncedSearch]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((t) =>
-      [t.name, t.email, t.role, t.bio, ...t.tags].join(' ').toLowerCase().includes(q)
-    );
-  }, [rows, search]);
+    if (!searching) return rows;
+    const q = debouncedSearch.toLowerCase();
+    // Name matches first, then email, then job title.
+    const rank = (t) =>
+      t.name.toLowerCase().startsWith(q) ? 0
+        : t.name.toLowerCase().includes(q) ? 1
+          : t.email.toLowerCase().includes(q) ? 2
+            : 3;
+    return [...rows].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  }, [rows, searching, debouncedSearch]);
 
   const pendingCount = useMemo(
     () => rows.filter((r) => r.directoryStatus === 'pending_review').length,
@@ -380,9 +452,9 @@ export default function AdminProfileReviewsPage() {
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => { setTab(t.id); setSearch(''); setDebouncedSearch(''); }}
               className={`px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border transition-colors ${
-                tab === t.id
+                tab === t.id && !searching
                   ? 'bg-black text-white border-black'
                   : 'bg-white text-gray-600 border-gray-200 hover:border-red/40'
               }`}
@@ -401,9 +473,14 @@ export default function AdminProfileReviewsPage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search queue…"
+            placeholder="Search by name, email or job title…"
             className="w-full pl-11 pr-4 py-3.5 bg-white border border-gray-200 rounded-2xl text-sm font-bold focus:border-red outline-none"
           />
+          {searching && (
+            <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest mt-2 ml-1">
+              Searching all statuses
+            </p>
+          )}
         </div>
 
         {error && (
@@ -463,20 +540,31 @@ export default function AdminProfileReviewsPage() {
                         </p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelected(talent)}
-                      className="w-full py-2.5 bg-black text-white text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-red"
-                    >
-                      Review
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelected(talent)}
+                        className="flex-1 py-2.5 bg-black text-white text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-red"
+                      >
+                        Review
+                      </button>
+                      <button
+                        type="button"
+                        title="Copy profile"
+                        onClick={() => copyCard(talent.id, buildProfileShareText(talent))}
+                        className="px-3 py-2.5 border border-gray-200 rounded-xl hover:border-red/40 flex items-center gap-1 text-[10px] font-black uppercase"
+                      >
+                        {copiedId === talent.id ? <Check size={12} className="text-green-600" /> : <Copy size={12} />}
+                        {copiedId === talent.id ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
             {visible.length === 0 && !error && (
               <p className="text-center text-gray-400 font-bold py-16 uppercase text-xs tracking-widest">
-                No profiles in this queue
+                {searching ? `No profiles match “${debouncedSearch}”` : 'No profiles in this queue'}
               </p>
             )}
           </>

@@ -70,9 +70,10 @@ export async function submitProfileForReview() {
   return data.profile;
 }
 
-export async function fetchAdminReviewQueue(status = 'pending_review') {
+export async function fetchAdminReviewQueue(status = 'pending_review', search = '') {
   const headers = await authHeaders();
   const qs = new URLSearchParams({ status });
+  if (search?.trim()) qs.set('q', search.trim());
   const resp = await fetch(`${API_BASE}/api/admin/profile-review/queue?${qs}`, { headers });
   const data = await parseJson(resp);
   if (!resp.ok) throw new Error(data.error || 'Could not load review queue.');

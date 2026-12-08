@@ -69,16 +69,32 @@ async function getProfileByKey(profileKey) {
   return data;
 }
 
-async function listReviewQueue({ status = 'pending_review', limit = 100 } = {}) {
+/** Strip characters that would break PostgREST `or()` filter syntax or act as wildcards. */
+function sanitizeSearchTerm(raw) {
+  return String(raw || '')
+    .replace(/[,()%*\\:"']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+async function listReviewQueue({ status = 'pending_review', limit = 100, search = '' } = {}) {
   if (!supabaseAdmin) throw new Error('Database not configured.');
   const statusFilter = status === 'all' ? null : status;
+  const term = sanitizeSearchTerm(search);
 
   let query = supabaseAdmin
     .from('profiles')
     .select(PROFILE_REVIEW_COLUMNS)
     .not('name', 'is', null)
-    .order('submitted_at', { ascending: true, nullsFirst: false })
+    .order(term ? 'name' : 'submitted_at', { ascending: true, nullsFirst: false })
     .limit(Math.min(Number(limit) || 100, 200));
+
+  if (term) {
+    // Quoted so spaces/dots (full names, emails) are parsed as one value by PostgREST.
+    const like = `"%${term}%"`;
+    query = query.or(`name.ilike.${like},email.ilike.${like},job_title.ilike.${like}`);
+  }
 
   if (statusFilter) {
     query = query.eq('directory_status', statusFilter);
