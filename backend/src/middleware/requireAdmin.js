@@ -56,4 +56,19 @@ async function requireAdmin(req, res, next) {
   }
 }
 
-module.exports = { requireAdmin, supabaseAdmin };
+/** Non-throwing admin check for optional-auth routes (e.g. portfolio view). */
+async function isAdminAccessToken(token) {
+  if (!token || !supabaseUrl || !supabaseAnonKey) return false;
+  try {
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const { data, error } = await userClient.rpc('is_admin_user');
+    return !error && data === true;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { requireAdmin, supabaseAdmin, isAdminAccessToken };

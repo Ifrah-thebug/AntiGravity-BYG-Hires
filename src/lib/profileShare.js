@@ -5,6 +5,11 @@ export function publicProfileUrl(profileId) {
   return `${window.location.origin}/talent/${profileId}`;
 }
 
+export function publicPortfolioUrl(profileId) {
+  const profileUrl = publicProfileUrl(profileId);
+  return profileUrl ? `${profileUrl}/portfolio` : '';
+}
+
 export async function copyToClipboard(text) {
   if (navigator.clipboard?.writeText && window.isSecureContext) {
     await navigator.clipboard.writeText(text);

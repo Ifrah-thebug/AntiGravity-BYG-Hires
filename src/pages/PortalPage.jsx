@@ -12,7 +12,6 @@ import ProfileSkillsEditor from '../components/ProfileSkillsEditor';
 import PortalPortfolioEditor from '../components/PortalPortfolioEditor';
 import PortfolioSharingSettings from '../components/PortfolioSharingSettings';
 import PortalPortfolioShareButton from '../components/PortalPortfolioShareButton';
-import TalentPortfolioRequestsPanel from '../components/TalentPortfolioRequestsPanel';
 import TalentIntroAvailability from '../components/TalentIntroAvailability';
 import TalentGuideModal, { TALENT_GUIDE_STORAGE_KEY } from '../components/TalentGuideModal';
 import DirectoryTalentModal from '../components/DirectoryTalentModal';
@@ -1109,15 +1108,6 @@ const PortalPage = () => {
             </p>
           )}
           </div>
-        </motion.div>
-
-        <motion.div
-          id="portfolio-requests"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.105 }}
-        >
-          <TalentPortfolioRequestsPanel />
         </motion.div>
 
         <motion.div

@@ -372,7 +372,7 @@ async function clientHasApprovedAccess(talentId, clientEmail) {
   return row?.status === 'approved';
 }
 
-async function fetchPublishedProjectsForTalent(talentId) {
+async function fetchPublishedProjectsForTalent(talentId, { requireApproved = true } = {}) {
   assertAdmin();
   const talentKey = await resolveTalentKey(talentId);
   if (!talentKey) return [];
@@ -384,7 +384,8 @@ async function fetchPublishedProjectsForTalent(talentId) {
     .maybeSingle();
 
   if (profileErr) throw profileErr;
-  if (!profile || String(profile.directory_status || '').toLowerCase() !== 'approved') {
+  if (!profile) return [];
+  if (requireApproved && String(profile.directory_status || '').toLowerCase() !== 'approved') {
     return [];
   }
 
@@ -519,7 +520,16 @@ function normalizeShareToken(value) {
   return String(value || '').trim().toLowerCase();
 }
 
-async function resolveViewAccess({ talentId, viewerUserId, viewerEmail, isTalentOwner, shareToken }) {
+/**
+ * Who can view a talent portfolio:
+ * - the talent (owner): everything
+ * - BYG admins: published work, whatever the directory status (for review)
+ * - approved talent only, for everyone else:
+ *   - anyone, if the talent switched on "public portfolio"
+ *   - anyone holding the talent's private share link
+ *   - any activated BYG hiring client (no per-talent request needed)
+ */
+async function resolveViewAccess({ talentId, isTalentOwner, isAdmin, isActivatedClient, isLoggedIn, shareToken }) {
   const talentKey = await resolveTalentKey(talentId);
   if (!talentKey) {
     return { allowed: false, reason: 'not_found', status: 'none' };
@@ -532,57 +542,74 @@ async function resolveViewAccess({ talentId, viewerUserId, viewerEmail, isTalent
   const sharing = await getSharingProfile(talentKey);
   const directoryApproved =
     sharing && String(sharing.directory_status || '').toLowerCase() === 'approved';
+  const publicEnabled = sharing?.portfolio_public_enabled === true;
 
-  if (directoryApproved) {
-    const publicEnabled = sharing.portfolio_public_enabled !== false;
-    const tokenOk =
-      sharing.portfolio_share_token &&
-      normalizeShareToken(shareToken) === normalizeShareToken(sharing.portfolio_share_token);
-
-    if (publicEnabled || tokenOk) {
-      const projects = await fetchPublishedProjectsForTalent(talentKey);
-      return {
-        allowed: true,
-        asOwner: false,
-        status: publicEnabled ? 'public' : 'share_link',
-        talentId: talentKey,
-        projects,
-        portfolioPublicEnabled: publicEnabled,
-      };
-    }
-  }
-
-  const email = normalizeEmail(viewerEmail);
-  if (email) {
-    const state = await getClientAccessState(talentKey, email);
-    if (state.approved) {
-      const projects = await fetchPublishedProjectsForTalent(talentKey);
-      return {
-        allowed: true,
-        asOwner: false,
-        status: 'approved',
-        talentId: talentKey,
-        projects,
-      };
-    }
-
+  if (isAdmin) {
+    const projects = await fetchPublishedProjectsForTalent(talentKey, { requireApproved: false });
     return {
-      allowed: false,
-      reason: state.status === 'pending' ? 'pending' : 'not_requested',
-      status: state.status,
+      allowed: true,
+      asOwner: false,
+      status: 'admin',
       talentId: talentKey,
-      requestedAt: state.requestedAt,
-      portfolioPublicEnabled: sharing?.portfolio_public_enabled !== false,
+      projects,
+      directoryApproved: Boolean(directoryApproved),
+      portfolioPublicEnabled: publicEnabled,
     };
   }
 
+  if (!directoryApproved) {
+    return { allowed: false, reason: 'not_found', status: 'none', talentId: talentKey };
+  }
+
+  const tokenOk =
+    Boolean(sharing.portfolio_share_token) &&
+    normalizeShareToken(shareToken) === normalizeShareToken(sharing.portfolio_share_token);
+
+  let status = null;
+  if (publicEnabled) status = 'public';
+  else if (tokenOk) status = 'share_link';
+  else if (isActivatedClient) status = 'client';
+
+  if (status) {
+    const projects = await fetchPublishedProjectsForTalent(talentKey);
+    return {
+      allowed: true,
+      asOwner: false,
+      status,
+      talentId: talentKey,
+      projects,
+      portfolioPublicEnabled: publicEnabled,
+    };
+  }
+
+  const reason = isLoggedIn ? 'client_required' : 'login_required';
   return {
     allowed: false,
-    reason: directoryApproved && sharing?.portfolio_public_enabled === false ? 'share_required' : 'login_required',
-    status: directoryApproved && sharing?.portfolio_public_enabled === false ? 'share_required' : 'login_required',
+    reason,
+    status: reason,
     talentId: talentKey,
-    portfolioPublicEnabled: sharing?.portfolio_public_enabled !== false,
+    portfolioPublicEnabled: publicEnabled,
   };
+}
+
+/** Public summary for the profile page: how many published portfolio items an approved talent has. */
+async function getPublicPortfolioSummary(talentId) {
+  assertAdmin();
+  const talentKey = await resolveTalentKey(talentId);
+  if (!talentKey) return { publishedCount: 0 };
+
+  const sharing = await getSharingProfile(talentKey);
+  if (!sharing || String(sharing.directory_status || '').toLowerCase() !== 'approved') {
+    return { publishedCount: 0 };
+  }
+
+  const { count, error } = await supabaseAdmin
+    .from('talent_portfolio_projects')
+    .select('id', { count: 'exact', head: true })
+    .eq('profile_id', talentKey)
+    .eq('published', true);
+  if (error) throw error;
+  return { publishedCount: count || 0 };
 }
 
 module.exports = {
@@ -594,6 +621,7 @@ module.exports = {
   countPendingForTalent,
   fetchPublishedProjectsForTalent,
   resolveViewAccess,
+  getPublicPortfolioSummary,
   getTalentSharingSettings,
   updateTalentSharingSettings,
   rotateTalentShareToken,

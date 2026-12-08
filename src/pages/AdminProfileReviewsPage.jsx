@@ -27,6 +27,7 @@ import {
 } from '../lib/profileReview';
 import {
   copyToClipboard,
+  publicPortfolioUrl,
   publicProfileUrl,
 } from '../lib/profileShare';
 
@@ -84,22 +85,30 @@ function useCopyFeedback() {
   return [copied, copy];
 }
 
-const CopyLinkButton = ({ talent, className = '' }) => {
+const CopyLinkButton = ({ talent, kind = 'profile', className = '' }) => {
   const [copied, copy] = useCopyFeedback();
   const isLive = talent.directoryStatus === 'approved';
+  const base = kind === 'portfolio' ? 'Copy portfolio link' : 'Copy link';
+  const url = kind === 'portfolio' ? publicPortfolioUrl(talent.id) : publicProfileUrl(talent.id);
   const label = !isLive
-    ? 'Copy link'
+    ? base
     : copied === 'link'
       ? 'Link copied'
       : copied === 'link:error'
         ? 'Copy failed'
-        : 'Copy link';
+        : base;
   return (
     <button
       type="button"
       disabled={!isLive}
-      title={isLive ? 'Copy public profile link' : 'Public link is available once the profile is approved'}
-      onClick={() => copy('link', publicProfileUrl(talent.id))}
+      title={
+        isLive
+          ? kind === 'portfolio'
+            ? 'Copy portfolio link (clients sign in to view)'
+            : 'Copy public profile link'
+          : 'Link is available once the profile is approved'
+      }
+      onClick={() => copy('link', url)}
       className={`flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest rounded-xl border border-gray-200 hover:border-red/40 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-gray-200 ${className}`}
     >
       {copied === 'link' ? <Check size={12} className="text-green-600" /> : <Link2 size={12} />}
@@ -270,11 +279,21 @@ const ReviewModal = ({ talent, onClose, onDone }) => {
                   Public profile
                 </Link>
               )}
+              <Link
+                to={`/talent/${talent.id}/portfolio`}
+                target="_blank"
+                className="px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 hover:border-red/40"
+              >
+                Portfolio <ExternalLink size={12} />
+              </Link>
+            </div>
+            <div className="flex flex-wrap gap-2 -mt-3">
               <CopyLinkButton talent={talent} className="px-4 py-2.5 bg-gray-50" />
+              <CopyLinkButton talent={talent} kind="portfolio" className="px-4 py-2.5 bg-gray-50" />
             </div>
             {talent.directoryStatus !== 'approved' && (
               <p className="text-[10px] text-gray-400 font-semibold -mt-3">
-                Public profile link is available once this profile is approved.
+                Links can be shared once this profile is approved. You can still open the portfolio to review it.
               </p>
             )}
 

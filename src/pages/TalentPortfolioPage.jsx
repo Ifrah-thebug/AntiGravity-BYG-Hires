@@ -13,7 +13,6 @@ import { useIsLoggedInTalent } from '../hooks/useIsLoggedInTalent';
 import { isDirectoryLive } from '../lib/profileReview';
 import { fetchPublicPortfolioProjects, fetchOwnPortfolioProjects } from '../lib/talentPortfolio';
 import { fetchPortfolioViewAccess, fetchTalentPortfolioSharing } from '../services/portfolioAccessService';
-import RequestPortfolioPanel from '../components/RequestPortfolioPanel';
 import { photoUrlForDisplay } from '../lib/talentStorage';
 import { getTalentDepartmentLabel } from '../lib/talentDepartments';
 import { fetchPublicSkillScores, buildTalentSkillScores } from '../services/assessmentService';
@@ -93,22 +92,6 @@ const TalentPortfolioPage = () => {
       requestAnimationFrame(() => scrollToPortfolioEditor());
     }
   }, [loading, location.hash, wantsAddChapter]);
-
-  // While waiting on talent approval, poll so the portfolio unlocks automatically.
-  useEffect(() => {
-    if (loading || viewAccess.status !== 'pending') return undefined;
-    const timer = setInterval(() => {
-      fetchPageData();
-    }, 8000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') fetchPageData();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [loading, viewAccess.status, id, user?.id, shareParam]);
 
   const fetchPageData = async () => {
     setLoading(true);
@@ -262,23 +245,12 @@ const TalentPortfolioPage = () => {
               <BookOpen size={32} className="mx-auto text-red/70" />
               <h1 className="font-black text-xl text-gray-900">{formatDisplayName(profile.name)}&apos;s portfolio</h1>
               <p className="text-sm text-gray-500 font-medium leading-relaxed">
-                {viewAccess.status === 'pending'
-                  ? 'Your request is pending. This page updates automatically when the talent approves — you do not need to reopen it.'
-                  : viewAccess.status === 'share_required'
-                    ? 'This portfolio uses a private link. Ask the talent for their share URL, or request access as a BYG client below.'
-                    : viewAccess.status === 'login_required'
-                      ? 'Sign in with your activated hiring client account to request portfolio access, or use the talent\'s public share link if they sent you one.'
-                      : 'Request access to view this talent\'s portfolio storybook. Each client is approved individually.'}
+                {viewAccess.status === 'client_required'
+                  ? 'Portfolios are available to BYG hiring clients. Request an intro to get a free client account, or use a share link from the talent.'
+                  : "Sign in with your BYG client account to view this portfolio. New to BYG? Request an intro and we'll set up a free client account for you."}
               </p>
             </div>
-            {canRequestIntro && user?.email && (
-              <RequestPortfolioPanel
-                talent={{ id: profile.id, isReal: true }}
-                clientEmail={user.email}
-                canRequestPortfolio={viewAccess.status !== 'login_required'}
-              />
-            )}
-            {viewAccess.status === 'login_required' && (
+            {viewAccess.status !== 'client_required' && (
               <Link
                 to={`/login?redirect=${encodeURIComponent(`/talent/${profile.id}/portfolio`)}`}
                 className="block w-full py-4 bg-black hover:bg-red text-white font-black text-sm uppercase tracking-widest rounded-2xl text-center transition-colors"
@@ -286,12 +258,14 @@ const TalentPortfolioPage = () => {
                 Sign in as client
               </Link>
             )}
-            <Link
-              to={`/request-intro?id=${profile.id}`}
-              className="block w-full py-3 text-center text-xs font-black uppercase tracking-widest text-gray-500 hover:text-red transition-colors"
-            >
-              Go to intro &amp; portfolio request
-            </Link>
+            {canRequestIntro && (
+              <Link
+                to={`/request-intro?id=${profile.id}`}
+                className="block w-full py-4 border-2 border-black text-black hover:bg-black hover:text-white font-black text-sm uppercase tracking-widest rounded-2xl text-center transition-colors"
+              >
+                Request intro
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -299,6 +273,7 @@ const TalentPortfolioPage = () => {
   }
 
   const showPreviewBanner = isOwner && !directoryLive && !visitorPreview;
+  const isAdminView = viewAccess.status === 'admin';
   const showOwnerBar = showOwnerEditor;
   const departmentLabel = getTalentDepartmentLabel(profile.department);
   const skills = profile.skills || [];
@@ -476,6 +451,17 @@ const TalentPortfolioPage = () => {
                 <Pencil size={12} /> Manage chapters
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {isAdminView && (
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 mb-4">
+          <div className="bg-black text-white rounded-xl p-4 text-xs font-semibold">
+            Admin view — showing published work.{' '}
+            {directoryLive
+              ? 'Signed-in BYG clients can see this portfolio.'
+              : 'This profile is not approved yet, so clients cannot see this portfolio.'}
           </div>
         </div>
       )}

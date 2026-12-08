@@ -15,6 +15,7 @@ import { fetchPublicSkillScores } from '../services/assessmentService';
 import { fetchPublicAiInterviewBadges } from '../services/voiceInterviewService';
 import { sanitizeTalentForPublicDisplay } from '../lib/talentVerification';
 import DirectoryTalentModal from '../components/DirectoryTalentModal';
+import { fetchPortfolioSummary } from '../services/portfolioAccessService';
 
 const TalentProfilePage = () => {
   const { id } = useParams();
@@ -26,6 +27,7 @@ const TalentProfilePage = () => {
   const [scoreMap, setScoreMap] = useState({});
   const [aiBadgeMap, setAiBadgeMap] = useState({});
   const [isHired, setIsHired] = useState(false);
+  const [portfolioCount, setPortfolioCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -48,11 +50,13 @@ const TalentProfilePage = () => {
       return;
     }
 
-    const [scores, badges, hiredIds] = await Promise.all([
+    const [scores, badges, hiredIds, portfolio] = await Promise.all([
       fetchPublicSkillScores([data.id].filter(Boolean)),
       fetchPublicAiInterviewBadges([data.id]).catch(() => ({})),
       fetchHiredProfileIdSet(),
+      fetchPortfolioSummary(data.id).catch(() => ({ publishedCount: 0 })),
     ]);
+    setPortfolioCount(Number(portfolio?.publishedCount) || 0);
     setScoreMap(scores);
     setAiBadgeMap(badges);
     setIsHired(hiredIds.has(data.id));
@@ -131,12 +135,15 @@ const TalentProfilePage = () => {
         canRequestIntro={canRequestIntro && !isOwner}
         variant="page"
         footerExtra={
-          isOwner ? (
+          isOwner || portfolioCount > 0 ? (
             <Link
               to={`/talent/${profile.id}/portfolio`}
               className="flex-1 min-w-[10rem] py-4 bg-white border-2 border-black text-black hover:bg-black hover:text-white font-black text-xs uppercase tracking-widest rounded-2xl transition-colors text-center flex items-center justify-center gap-2"
             >
               <Layers size={14} /> View Portfolio
+              {!isOwner && portfolioCount > 0 && (
+                <span className="text-[10px] opacity-60">({portfolioCount})</span>
+              )}
             </Link>
           ) : null
         }

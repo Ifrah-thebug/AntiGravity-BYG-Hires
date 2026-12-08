@@ -69,6 +69,12 @@ export async function fetchPortfolioViewAccess(talentId, shareToken = '') {
   return parseJson(res);
 }
 
+/** Public: number of published portfolio items for an approved talent (0 otherwise). */
+export async function fetchPortfolioSummary(talentId) {
+  const res = await fetch(`${BASE}/api/portfolio-access/summary/${encodeURIComponent(talentId)}`);
+  return parseJson(res);
+}
+
 export async function fetchTalentPortfolioSharing() {
   const res = await fetch(`${BASE}/api/portfolio-access/talent/sharing`, {
     headers: await authHeaders(),

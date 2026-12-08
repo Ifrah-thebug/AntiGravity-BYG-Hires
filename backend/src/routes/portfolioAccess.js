@@ -1,7 +1,8 @@
 const express = require('express');
 const { requireActivatedClient } = require('../middleware/requireActivatedClient');
 const { requireTalent } = require('../middleware/requireTalent');
-const { supabaseAdmin } = require('../middleware/requireAdmin');
+const { supabaseAdmin, isAdminAccessToken } = require('../middleware/requireAdmin');
+const clientActivation = require('../services/clientActivationService');
 const store = require('../services/portfolioAccessRequestStore');
 const introSlots = require('../services/introSlotsService');
 const resendEmail = require('../services/resendEmailService');
@@ -50,11 +51,38 @@ async function notifyTalentPortfolioRequest({ talentId, talentCtx, clientName, c
 async function resolveViewer(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (!token || !supabaseAdmin) return { user: null, email: '' };
+  if (!token || !supabaseAdmin) return { user: null, email: '', token: '' };
 
   const { data: { user } } = await supabaseAdmin.auth.getUser(token);
-  return { user: user || null, email: String(user?.email || '').trim().toLowerCase() };
+  return { user: user || null, email: String(user?.email || '').trim().toLowerCase(), token };
 }
+
+async function isActivatedClientUser(userId) {
+  if (!userId || !supabaseAdmin) return false;
+  const { data, error } = await supabaseAdmin
+    .from('clients')
+    .select('account_confirmed_at')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[portfolio-access] client lookup:', error.message);
+    return false;
+  }
+  return clientActivation.isClientActivated({ accountConfirmedAt: data?.account_confirmed_at });
+}
+
+/** GET /api/portfolio-access/summary/:talentId — public: published item count (approved talent only) */
+router.get('/summary/:talentId', async (req, res) => {
+  try {
+    const talentId = String(req.params.talentId || '').trim();
+    if (!talentId) return res.status(400).json({ error: 'talentId is required.' });
+    const summary = await store.getPublicPortfolioSummary(talentId);
+    return res.json(summary);
+  } catch (err) {
+    console.error('[portfolio-access/summary]', err?.message || err);
+    return res.status(500).json({ error: 'Could not load portfolio summary.' });
+  }
+});
 
 /** GET /api/portfolio-access/client-status?talentId=&email= */
 router.get('/client-status', async (req, res) => {
@@ -72,7 +100,7 @@ router.get('/client-status', async (req, res) => {
   }
 });
 
-/** GET /api/portfolio-access/view/:talentId — owner, approved client, or gate reason */
+/** GET /api/portfolio-access/view/:talentId — owner, admin, activated client, public/share link, or gate reason */
 router.get('/view/:talentId', async (req, res) => {
   try {
     const talentId = String(req.params.talentId || '').trim();
@@ -83,12 +111,17 @@ router.get('/view/:talentId', async (req, res) => {
     const isOwner = Boolean(viewer.user?.id && ctx?.userId && viewer.user.id === ctx.userId);
 
     const shareToken = String(req.query.share || req.query.token || '').trim();
+    const userId = viewer.user?.id || null;
+    const [isAdmin, isActivatedClient] = userId && !isOwner
+      ? await Promise.all([isAdminAccessToken(viewer.token), isActivatedClientUser(userId)])
+      : [false, false];
 
     const access = await store.resolveViewAccess({
       talentId,
-      viewerUserId: viewer.user?.id || null,
-      viewerEmail: viewer.email,
       isTalentOwner: isOwner,
+      isAdmin,
+      isActivatedClient,
+      isLoggedIn: Boolean(userId),
       shareToken,
     });
 

@@ -14,7 +14,7 @@ export default function PortfolioSharingSettings({ profileId }) {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [settings, setSettings] = useState({
-    portfolioPublicEnabled: true,
+    portfolioPublicEnabled: false,
     shareToken: '',
     directoryStatus: null,
   });
@@ -109,7 +109,7 @@ export default function PortfolioSharingSettings({ profileId }) {
         </p>
         <h3 className="font-black text-lg text-gray-900 tracking-tight">Public portfolio link</h3>
         <p className="text-xs text-gray-500 font-medium mt-2 leading-relaxed">
-          Share your storybook on LinkedIn, GitHub, or your email signature — separate from BYG client requests.
+          Signed-in BYG hiring clients can always see your portfolio. Turn this on to also share it on LinkedIn, GitHub or your email signature.
         </p>
       </div>
 
@@ -134,7 +134,7 @@ export default function PortfolioSharingSettings({ profileId }) {
             <span>
               <span className="font-black text-sm text-gray-900 block">Anyone with my link can view</span>
               <span className="text-xs text-gray-500 font-medium leading-relaxed">
-                When on, your portfolio URL works like a public LinkedIn-style link. When off, only your private share link or approved BYG clients can view.
+                When on, anyone with your portfolio URL can view it. When off, only BYG hiring clients and people you send your private share link to can view.
               </span>
             </span>
           </label>
