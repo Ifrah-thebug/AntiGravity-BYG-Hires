@@ -6,7 +6,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   Download,
   Link2,
   ExternalLink,
@@ -27,8 +26,6 @@ import {
   requestProfileChanges,
 } from '../lib/profileReview';
 import {
-  buildProfileMailto,
-  buildProfileShareText,
   copyToClipboard,
   publicProfileUrl,
 } from '../lib/profileShare';
@@ -87,36 +84,27 @@ function useCopyFeedback() {
   return [copied, copy];
 }
 
-const ShareActions = ({ talent }) => {
+const CopyLinkButton = ({ talent, className = '' }) => {
   const [copied, copy] = useCopyFeedback();
   const isLive = talent.directoryStatus === 'approved';
-  const btn =
-    'px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 hover:border-red/40';
-
+  const label = !isLive
+    ? 'Copy link'
+    : copied === 'link'
+      ? 'Link copied'
+      : copied === 'link:error'
+        ? 'Copy failed'
+        : 'Copy link';
   return (
-    <div className="space-y-2">
-      <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Share with a client</p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={btn} onClick={() => copy('text', buildProfileShareText(talent))}>
-          {copied === 'text' ? <Check size={12} className="text-green-600" /> : <Copy size={12} />}
-          {copied === 'text' ? 'Copied' : copied === 'text:error' ? 'Copy failed' : 'Copy profile'}
-        </button>
-        {isLive && (
-          <button type="button" className={btn} onClick={() => copy('link', publicProfileUrl(talent.id))}>
-            {copied === 'link' ? <Check size={12} className="text-green-600" /> : <Link2 size={12} />}
-            {copied === 'link' ? 'Link copied' : copied === 'link:error' ? 'Copy failed' : 'Copy link'}
-          </button>
-        )}
-        <a href={buildProfileMailto(talent)} className={btn}>
-          <Mail size={12} /> Email profile
-        </a>
-      </div>
-      {!isLive && (
-        <p className="text-[10px] text-gray-400 font-semibold">
-          Profile link is available once approved — copied text won&apos;t include a link until then.
-        </p>
-      )}
-    </div>
+    <button
+      type="button"
+      disabled={!isLive}
+      title={isLive ? 'Copy public profile link' : 'Public link is available once the profile is approved'}
+      onClick={() => copy('link', publicProfileUrl(talent.id))}
+      className={`flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest rounded-xl border border-gray-200 hover:border-red/40 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-gray-200 ${className}`}
+    >
+      {copied === 'link' ? <Check size={12} className="text-green-600" /> : <Link2 size={12} />}
+      {label}
+    </button>
   );
 };
 
@@ -282,9 +270,13 @@ const ReviewModal = ({ talent, onClose, onDone }) => {
                   Public profile
                 </Link>
               )}
+              <CopyLinkButton talent={talent} className="px-4 py-2.5 bg-gray-50" />
             </div>
-
-            <ShareActions talent={talent} />
+            {talent.directoryStatus !== 'approved' && (
+              <p className="text-[10px] text-gray-400 font-semibold -mt-3">
+                Public profile link is available once this profile is approved.
+              </p>
+            )}
 
             <div className="border-t border-gray-100 pt-6 space-y-4">
               <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">
@@ -384,7 +376,6 @@ export default function AdminProfileReviewsPage() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selected, setSelected] = useState(null);
-  const [copiedId, copyCard] = useCopyFeedback();
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -548,15 +539,7 @@ export default function AdminProfileReviewsPage() {
                       >
                         Review
                       </button>
-                      <button
-                        type="button"
-                        title="Copy profile"
-                        onClick={() => copyCard(talent.id, buildProfileShareText(talent))}
-                        className="px-3 py-2.5 border border-gray-200 rounded-xl hover:border-red/40 flex items-center gap-1 text-[10px] font-black uppercase"
-                      >
-                        {copiedId === talent.id ? <Check size={12} className="text-green-600" /> : <Copy size={12} />}
-                        {copiedId === talent.id ? 'Copied' : 'Copy'}
-                      </button>
+                      <CopyLinkButton talent={talent} className="px-3 py-2.5" />
                     </div>
                   </div>
                 </div>
