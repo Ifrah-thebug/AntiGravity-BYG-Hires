@@ -542,7 +542,8 @@ async function resolveViewAccess({ talentId, isTalentOwner, isAdmin, isActivated
   const sharing = await getSharingProfile(talentKey);
   const directoryApproved =
     sharing && String(sharing.directory_status || '').toLowerCase() === 'approved';
-  const publicEnabled = sharing?.portfolio_public_enabled === true;
+  // Public by default: only an explicit `false` makes the portfolio private.
+  const publicEnabled = Boolean(sharing) && sharing.portfolio_public_enabled !== false;
 
   if (isAdmin) {
     const projects = await fetchPublishedProjectsForTalent(talentKey, { requireApproved: false });
@@ -612,7 +613,55 @@ async function getPublicPortfolioSummary(talentId) {
   return { publishedCount: count || 0 };
 }
 
+const VIEW_NOTIFY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const viewNotifyMemory = new Map();
+
+/**
+ * True when the talent should get a "someone is viewing your portfolio" email for this viewer:
+ * at most once per viewer per talent per 24h. Claims the slot as it answers, so concurrent
+ * page loads send one email. Uses the portfolio_view_notifications table, and memory when
+ * that table has not been created yet.
+ */
+async function claimPortfolioViewNotification(talentKey, viewerUserId) {
+  const key = `${talentKey}:${viewerUserId}`;
+  const now = Date.now();
+  const last = viewNotifyMemory.get(key);
+  if (last && now - last < VIEW_NOTIFY_WINDOW_MS) return false;
+  viewNotifyMemory.set(key, now);
+
+  if (!supabaseAdmin) return true;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('portfolio_view_notifications')
+      .select('last_notified_at')
+      .eq('talent_profile_id', talentKey)
+      .eq('viewer_user_id', viewerUserId)
+      .maybeSingle();
+    if (error) throw error;
+    if (data?.last_notified_at && now - new Date(data.last_notified_at).getTime() < VIEW_NOTIFY_WINDOW_MS) {
+      return false;
+    }
+    const { error: upErr } = await supabaseAdmin
+      .from('portfolio_view_notifications')
+      .upsert(
+        {
+          talent_profile_id: talentKey,
+          viewer_user_id: viewerUserId,
+          last_notified_at: new Date(now).toISOString(),
+        },
+        { onConflict: 'talent_profile_id,viewer_user_id' }
+      );
+    if (upErr) throw upErr;
+  } catch (err) {
+    if (!isMissingTableError(err)) {
+      console.warn('[portfolio-view-notify] throttle lookup:', err?.message || err);
+    }
+  }
+  return true;
+}
+
 module.exports = {
+  claimPortfolioViewNotification,
   createRequest,
   getClientAccessState,
   listRequestsForTalent,

@@ -557,6 +557,39 @@ async function sendTalentPortfolioRequestEmail({ to, name, clientName, company }
   });
 }
 
+function buildTalentPortfolioViewedEmailHtml({ name, portfolioUrl, portalUrl }) {
+  const greeting = name ? `Hi ${name},` : 'Hi,';
+  return `
+<!DOCTYPE html>
+<html>
+<body style="font-family: Montserrat, Arial, sans-serif; line-height: 1.6; color: #111; max-width: 560px; margin: 0 auto; padding: 24px;">
+  ${buildEmailLogoHtml()}
+  <p style="margin: 0 0 12px;">${greeting}</p>
+  <p style="margin: 0 0 12px;">Someone is viewing your portfolio right now: <strong>a BYG Hires hiring client</strong> just opened your project storybook.</p>
+  <p style="margin: 0 0 12px;">Make sure your best work is up front. A fresh project or a quick polish can make the difference.</p>
+  <p style="margin: 24px 0;">
+    ${buildEmailLinkButton(portalUrl, 'Update my portfolio')}
+  </p>
+  ${buildEmailBrowserHintHtml()}
+  <p style="margin: 0 0 8px; font-size: 13px; color: #666;">See what clients see:</p>
+  <p style="margin: 0 0 24px; font-size: 12px; word-break: break-all; color: #444;">${portfolioUrl}</p>
+  <p style="margin: 0; font-size: 12px; color: #888;">You get at most one of these emails per client per day.</p>
+</body>
+</html>`.trim();
+}
+
+async function sendTalentPortfolioViewedEmail({ to, name, talentId }) {
+  const base = getAppPublicUrl();
+  const portfolioUrl = `${base}/talent/${encodeURIComponent(talentId)}/portfolio`;
+  const portalUrl = `${base}/portal`;
+  return sendTransactionalEmail({
+    to,
+    subject: 'Someone is viewing your portfolio — BYG Hires',
+    html: buildTalentPortfolioViewedEmailHtml({ name, portfolioUrl, portalUrl }),
+    logLabel: 'Talent portfolio viewed',
+  });
+}
+
 function buildClientPortfolioApprovedEmailHtml({ name, talentName, portfolioUrl }) {
   const greeting = name ? `Hi ${name},` : 'Hi,';
   const talentLabel = talentName ? `<strong>${talentName}</strong>` : 'the talent';
@@ -860,6 +893,7 @@ module.exports = {
   sendPasswordResetEmail,
   sendTalentAiInterviewRequestEmail,
   sendTalentPortfolioRequestEmail,
+  sendTalentPortfolioViewedEmail,
   sendClientPortfolioApprovedEmail,
   sendProfileChangesRequestedEmail,
   sendProfileApprovedEmail,

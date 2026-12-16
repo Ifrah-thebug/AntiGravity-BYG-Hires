@@ -14,7 +14,7 @@ export default function PortfolioSharingSettings({ profileId }) {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [settings, setSettings] = useState({
-    portfolioPublicEnabled: false,
+    portfolioPublicEnabled: true,
     shareToken: '',
     directoryStatus: null,
   });
@@ -109,7 +109,7 @@ export default function PortfolioSharingSettings({ profileId }) {
         </p>
         <h3 className="font-black text-lg text-gray-900 tracking-tight">Public portfolio link</h3>
         <p className="text-xs text-gray-500 font-medium mt-2 leading-relaxed">
-          Signed-in BYG hiring clients can always see your portfolio. Turn this on to also share it on LinkedIn, GitHub or your email signature.
+          Your portfolio is public by default: share your link on LinkedIn, GitHub or your email signature. You get an email when a BYG hiring client views it.
         </p>
       </div>
 

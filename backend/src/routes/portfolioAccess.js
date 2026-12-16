@@ -57,18 +57,43 @@ async function resolveViewer(req) {
   return { user: user || null, email: String(user?.email || '').trim().toLowerCase(), token };
 }
 
-async function isActivatedClientUser(userId) {
-  if (!userId || !supabaseAdmin) return false;
+/** The viewer's client row when they are an activated BYG hiring client, else null. */
+async function getActivatedClient(userId) {
+  if (!userId || !supabaseAdmin) return null;
   const { data, error } = await supabaseAdmin
     .from('clients')
-    .select('account_confirmed_at')
+    .select('id, email, name, company, account_confirmed_at')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) {
     console.warn('[portfolio-access] client lookup:', error.message);
-    return false;
+    return null;
   }
-  return clientActivation.isClientActivated({ accountConfirmedAt: data?.account_confirmed_at });
+  if (!data) return null;
+  return clientActivation.isClientActivated({ accountConfirmedAt: data.account_confirmed_at })
+    ? data
+    : null;
+}
+
+/** Email the talent that a hiring client is looking at their portfolio (throttled per client). */
+async function notifyTalentPortfolioViewed({ talentKey, talentCtx, viewerUserId, client }) {
+  const clientEmail = String(client?.email || '').trim().toLowerCase();
+  const talentEmail = String(talentCtx?.email || '').trim().toLowerCase();
+  if (clientEmail && talentEmail && clientEmail === talentEmail) return;
+
+  if (!(await store.claimPortfolioViewNotification(talentKey, viewerUserId))) return;
+
+  const talent = await store.getTalentNotificationContact(talentKey);
+  if (!talent?.email) {
+    console.warn('[portfolio-access] No talent email for portfolio view notification');
+    return;
+  }
+  await resendEmail.sendTalentPortfolioViewedEmail({
+    to: talent.email,
+    name: talent.name,
+    talentId: talentKey,
+  });
+  console.log(`[portfolio-access] Portfolio view email sent to ${talent.email}`);
 }
 
 /** GET /api/portfolio-access/summary/:talentId — public: published item count (approved talent only) */
@@ -112,9 +137,10 @@ router.get('/view/:talentId', async (req, res) => {
 
     const shareToken = String(req.query.share || req.query.token || '').trim();
     const userId = viewer.user?.id || null;
-    const [isAdmin, isActivatedClient] = userId && !isOwner
-      ? await Promise.all([isAdminAccessToken(viewer.token), isActivatedClientUser(userId)])
-      : [false, false];
+    const [isAdmin, activatedClient] = userId && !isOwner
+      ? await Promise.all([isAdminAccessToken(viewer.token), getActivatedClient(userId)])
+      : [false, null];
+    const isActivatedClient = Boolean(activatedClient);
 
     const access = await store.resolveViewAccess({
       talentId,
@@ -124,6 +150,16 @@ router.get('/view/:talentId', async (req, res) => {
       isLoggedIn: Boolean(userId),
       shareToken,
     });
+
+    // A hiring client is looking at this portfolio: let the talent know, in the background.
+    if (access.allowed && isActivatedClient && !isAdmin && !isOwner) {
+      const payload = { talentKey: access.talentId, talentCtx: ctx, viewerUserId: userId, client: activatedClient };
+      setImmediate(() => {
+        notifyTalentPortfolioViewed(payload).catch((err) => {
+          console.warn('[portfolio-access/view] view notify:', err?.message || err);
+        });
+      });
+    }
 
     return res.json(access);
   } catch (err) {
