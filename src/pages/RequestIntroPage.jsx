@@ -1,9 +1,9 @@
 // src/pages/RequestIntroPage.jsx
 import React, { useEffect, useState } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
-  ArrowLeft, Briefcase, Clock, Zap, Moon, Award, AlertTriangle
+  ArrowLeft, Briefcase, Clock, Zap, Moon, Award, AlertTriangle, Layers, User
 } from 'lucide-react';
 import { formatDisplayName } from '../lib/formatDisplayName';
 import { formatAvailabilityLabel } from '../lib/profileContentPolicy';
@@ -17,6 +17,7 @@ import ProfileVerificationBadge from '../components/ProfileVerificationBadge';
 import AiInterviewVerifiedBadge from '../components/AiInterviewVerifiedBadge';
 import { SHOW_ASSESSMENT_SCORE } from '../lib/talentVerification';
 import { useIsLoggedInTalent } from '../hooks/useIsLoggedInTalent';
+import { fetchPortfolioSummary } from '../services/portfolioAccessService';
 
 const API_BASE = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
 
@@ -53,6 +54,19 @@ const RoleTypeBadge = ({ type }) => {
 };
 
 function TalentSummaryCard({ talent }) {
+  const [portfolioCount, setPortfolioCount] = useState(0);
+
+  useEffect(() => {
+    if (!talent?.id) return undefined;
+    let cancelled = false;
+    fetchPortfolioSummary(talent.id)
+      .then((data) => !cancelled && setPortfolioCount(Number(data?.publishedCount) || 0))
+      .catch(() => !cancelled && setPortfolioCount(0));
+    return () => {
+      cancelled = true;
+    };
+  }, [talent?.id]);
+
   return (
     <motion.div
       initial={{ opacity: 0, x: -24 }}
@@ -106,6 +120,26 @@ function TalentSummaryCard({ talent }) {
           <div>
             <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Skills & Expertise</p>
             <TalentSkillTags tags={talent.tags} bestSkill={talent.bestSkill} />
+          </div>
+        )}
+
+        {talent.id && (
+          <div className="flex flex-wrap gap-2.5">
+            {portfolioCount > 0 && (
+              <Link
+                to={`/talent/${encodeURIComponent(talent.id)}/portfolio`}
+                className="flex-1 min-w-[150px] py-3 bg-black text-white text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-red transition-colors flex items-center justify-center gap-2"
+              >
+                <Layers size={14} /> View Portfolio
+                <span className="opacity-60">({portfolioCount})</span>
+              </Link>
+            )}
+            <Link
+              to={`/talent/${encodeURIComponent(talent.id)}`}
+              className="flex-1 min-w-[150px] py-3 bg-gray-50 border border-gray-200 text-gray-900 text-[10px] font-black uppercase tracking-widest rounded-xl hover:border-red hover:text-red transition-colors flex items-center justify-center gap-2"
+            >
+              <User size={14} /> Full Profile
+            </Link>
           </div>
         )}
 
