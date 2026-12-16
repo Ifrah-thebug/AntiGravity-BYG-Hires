@@ -98,6 +98,7 @@ app.use('/api/profile', profilePhotoRouter);
 app.use('/api/client', clientRouter);
 app.use('/api/admin/talent-import', adminTalentImportRouter);
 app.use('/api/admin/profile-review', adminProfileReviewRouter);
+app.use('/api/admin/assessments', require('./routes/adminAssessments'));
 app.use('/api/admin/clients', require('./routes/adminClients'));
 app.use('/api/talent/chat', require('./routes/talentChat'));
 app.use('/api/portfolio-access', require('./routes/portfolioAccess'));

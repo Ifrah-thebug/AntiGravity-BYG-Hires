@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { fetchAllTalentsForAdmin, downloadTalentResume } from '../../lib/adminTalent';
 import { STATUS_BADGE_CLASS, STATUS_LABELS } from '../../lib/profileReview';
+import { fetchAdminAssessmentScores } from '../../lib/adminAssessments';
+import { scoreBadgeClass } from '../../lib/skillAssessmentDisplay';
+import AdminAssessmentAttempts from './AdminAssessmentAttempts';
 
 const TalentDetailModal = ({ talent, onClose, onDownload }) => {
   if (!talent) return null;
@@ -88,6 +91,12 @@ const TalentDetailModal = ({ talent, onClose, onDownload }) => {
                 </div>
               </div>
             )}
+            <div>
+              <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">
+                Skill assessments
+              </p>
+              <AdminAssessmentAttempts userId={talent.userId} />
+            </div>
             <div className="flex flex-wrap gap-3">
               <Link
                 to={`/request-intro?id=${talent.id}`}
@@ -128,6 +137,7 @@ const AdminCandidatesPanel = () => {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState('');
+  const [scores, setScores] = useState({});
 
   useEffect(() => {
     load();
@@ -137,7 +147,12 @@ const AdminCandidatesPanel = () => {
     setLoading(true);
     setError('');
     try {
-      setTalents(await fetchAllTalentsForAdmin());
+      const [rows, scoreMap] = await Promise.all([
+        fetchAllTalentsForAdmin(),
+        fetchAdminAssessmentScores().catch(() => ({})),
+      ]);
+      setTalents(rows);
+      setScores(scoreMap);
     } catch (err) {
       setError(err.message || 'Failed to load candidates.');
     } finally {
@@ -247,6 +262,19 @@ const AdminCandidatesPanel = () => {
                     <p className="text-[11px] text-gray-500 line-clamp-1">{talent.role}</p>
                     <p className="text-[10px] text-gray-400 truncate mt-1">{talent.email}</p>
                   </div>
+                  {scores[talent.userId] && (
+                    <div className="flex flex-wrap gap-1">
+                      {Object.entries(scores[talent.userId]).map(([skill, score]) => (
+                        <span
+                          key={skill}
+                          className={`text-[9px] font-black px-2 py-0.5 rounded-full border ${scoreBadgeClass(score)}`}
+                          title={`Latest ${skill} assessment score`}
+                        >
+                          {skill}: {score}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex flex-col gap-2">
                     <Link
                       to={`/request-intro?id=${talent.id}`}

@@ -183,7 +183,42 @@ async function getCompletedScoresForTalents(talentIds) {
   return data || [];
 }
 
+/** Admin: every attempt (any status) for one candidate, newest first, with full Q&A. */
+async function listAttemptsForUserAdmin(userId) {
+  assertAdmin();
+  const { data, error } = await supabaseAdmin
+    .from('skill_assessments')
+    .select(
+      'id, talent_id, user_id, skill, status, questions, answers, score_breakdown, total_score, feedback_summary, started_at, expires_at, submitted_at'
+    )
+    .eq('user_id', userId)
+    .order('started_at', { ascending: false });
+
+  if (error) throw error;
+  return data || [];
+}
+
+/** Admin: latest completed score per skill for every candidate, keyed by user_id. */
+async function getLatestScoresByUserAdmin() {
+  assertAdmin();
+  const { data, error } = await supabaseAdmin
+    .from('skill_assessments')
+    .select('user_id, skill, total_score, submitted_at')
+    .eq('status', 'completed')
+    .order('submitted_at', { ascending: false });
+
+  if (error) throw error;
+  const byUser = {};
+  for (const row of data || []) {
+    const scores = (byUser[row.user_id] ||= {});
+    if (scores[row.skill] == null) scores[row.skill] = row.total_score;
+  }
+  return byUser;
+}
+
 module.exports = {
+  listAttemptsForUserAdmin,
+  getLatestScoresByUserAdmin,
   getLatestCompletedByTalent,
   getActiveSession,
   getSessionById,
