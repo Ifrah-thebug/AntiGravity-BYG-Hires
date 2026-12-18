@@ -386,17 +386,18 @@ const PortalPage = () => {
     if (user) fetchProfile();
   }, [user]);
 
-  // Intro slots status — fetch early so ticks match calendar/skills (no wait for publish-grid)
-  useEffect(() => {
-    if (!user?.id) return;
-    let alive = true;
-    fetchIntroSlotsPublished(user.id).then((published) => {
-      if (alive) setIntroSlotsPublished(published);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [user?.id]);
+  // LEGACY: intro slots status was fetched early from /my-slots. Talents no longer publish
+  // slots; introSlotsPublished is now set from profile.cal_username in fetchProfile().
+  // useEffect(() => {
+  //   if (!user?.id) return;
+  //   let alive = true;
+  //   fetchIntroSlotsPublished(user.id).then((published) => {
+  //     if (alive) setIntroSlotsPublished(published);
+  //   });
+  //   return () => {
+  //     alive = false;
+  //   };
+  // }, [user?.id]);
 
   // Refresh profile after Cal.com OAuth redirect (?cal=connected)
   useEffect(() => {
