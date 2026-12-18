@@ -238,7 +238,7 @@ export default function LoginPage() {
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.15 }}
-          className="mt-6 relative overflow-hidden rounded-[1.75rem] border border-black bg-[#0c0a0f] text-white p-6 sm:p-7 shadow-xl"
+          className="mt-6 relative overflow-hidden rounded-[2rem] border border-black bg-[#0c0a0f] text-white p-6 sm:p-8 shadow-xl"
         >
           <div className="absolute top-0 right-0 w-28 h-28 bg-red rounded-full blur-[70px] opacity-30 -mr-8 -mt-8 pointer-events-none" />
           <div className="relative">
@@ -247,7 +247,7 @@ export default function LoginPage() {
             </p>
             <h2 className="text-lg font-black tracking-tight mb-1">Have a secret code?</h2>
             <p className="text-[12px] text-white/50 font-medium mb-4 leading-relaxed">
-              First time? Enter your code below. Already claimed? Use email & password at the top of this page — you&apos;ll land in your hub automatically.
+              First time here? Enter the code you were given to claim your ambassador spot.
             </p>
             <form onSubmit={handleAmbassadorCode} className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
@@ -258,14 +258,14 @@ export default function LoginPage() {
                     id="ambassador-code"
                     value={ambassadorCode}
                     onChange={(e) => setAmbassadorCode(e.target.value.toUpperCase())}
-                    placeholder="BYG-STAR-01"
-                    className="w-full pl-10 pr-4 py-3.5 rounded-xl bg-white/5 border border-white/15 text-white font-black tracking-[0.15em] text-sm uppercase outline-none focus:border-red placeholder:text-white/25 placeholder:tracking-normal placeholder:font-semibold"
+                    placeholder="e.g. BYG-STAR-01"
+                    className="w-full pl-10 pr-4 py-3.5 rounded-xl bg-white/5 border border-white/15 text-white font-black tracking-[0.15em] text-sm uppercase outline-none focus:border-red transition-colors placeholder:text-white/25 placeholder:font-medium placeholder:normal-case placeholder:tracking-normal"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={ambassadorLoading || !ambassadorCode.trim()}
-                  className="sm:w-auto px-5 py-3.5 rounded-xl bg-red hover:bg-white hover:text-black text-white font-black text-[10px] uppercase tracking-widest transition-colors disabled:opacity-40 flex items-center justify-center gap-2 shrink-0"
+                  className="sm:w-auto px-5 py-3.5 rounded-xl bg-red hover:bg-white hover:text-black text-white font-black text-[10px] uppercase tracking-widest transition-colors flex items-center justify-center gap-2 shrink-0 disabled:bg-white/10 disabled:text-white/35 disabled:hover:bg-white/10 disabled:hover:text-white/35 disabled:cursor-not-allowed"
                 >
                   {ambassadorLoading ? 'Checking…' : 'Enter lounge'}
                   <ArrowRight size={13} />
@@ -276,12 +276,12 @@ export default function LoginPage() {
                   {ambassadorError}
                 </p>
               )}
-              <p className="text-[11px] text-white/40 font-medium">
-                Returning ambassador?{' '}
+              <p className="text-[11px] text-white/45 font-medium leading-relaxed pt-1">
+                Already claimed your code?{' '}
                 <Link to="/ambassador" className="text-white font-bold hover:text-red underline-offset-2 hover:underline">
                   Open ambassador portal
                 </Link>
-                {' '}or use email & password above.
+                {' '}or log in with email &amp; password above.
               </p>
             </form>
           </div>

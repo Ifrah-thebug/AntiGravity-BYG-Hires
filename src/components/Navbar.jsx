@@ -25,13 +25,13 @@ const AMBASSADOR_NAV_LINKS = [
 ];
 
 const ADMIN_NAV_LINKS = [
-  { name: 'Browse Candidates', href: '/admin/dashboard' },
-  { name: 'Bulk CV Import', href: '/admin/talent/import' },
+  { name: 'Candidates', href: '/admin/dashboard' },
+  { name: 'CV Import', href: '/admin/talent/import' },
   { name: 'Workforce', href: '/admin/workforce' },
   { name: 'Ambassadors', href: '/admin/ambassadors' },
-  { name: 'Browse Clients', href: '/admin/clients' },
+  { name: 'Clients', href: '/admin/clients' },
   { name: 'Intro Calls', href: '/admin/intros' },
-  { name: 'Profile reviews', href: '/admin/profile-reviews' },
+  { name: 'Profile Reviews', href: '/admin/profile-reviews' },
 ];
 
 function sectionFromHash(hash) {
@@ -143,12 +143,23 @@ const Navbar = () => {
           : 'text-red border-transparent hover:text-red-700 hover:border-red/40'
       }`;
     }
-    return `font-medium transition-colors duration-200 border-b-2 pb-0.5 ${
+    return `font-medium whitespace-nowrap transition-colors duration-200 border-b-2 pb-0.5 ${
+      isAdminUser ? 'text-sm' : ''
+    } ${
       active
         ? 'text-red border-red font-bold'
         : 'text-black border-transparent hover:text-red'
     }`;
   };
+
+  // Admin has more links: show the desktop row from lg up (hamburger below), with tighter spacing.
+  const desktopNavClass = isAdminUser
+    ? 'hidden lg:flex items-center space-x-6'
+    : 'hidden md:flex items-center space-x-8';
+  const mobileToggleClass = isAdminUser ? 'lg:hidden flex items-center' : 'md:hidden flex items-center';
+  const mobilePanelClass = isAdminUser
+    ? 'lg:hidden bg-white border-t border-gray-100'
+    : 'md:hidden bg-white border-t border-gray-100';
 
   const mobileLinkClass = (href, isCta = false) => {
     const active = isNavLinkActive(pathname, href, hash);
@@ -242,7 +253,7 @@ const Navbar = () => {
             </Link>
           </div>
 
-          <div className="hidden md:flex items-center space-x-8">
+          <div className={desktopNavClass}>
             {navLinks.map((link) => renderNavLink(link))}
 
             {user ? (
@@ -329,7 +340,7 @@ const Navbar = () => {
             )}
           </div>
 
-          <div className="md:hidden flex items-center">
+          <div className={mobileToggleClass}>
             <button
               type="button"
               onClick={() => setIsOpen(!isOpen)}
@@ -343,7 +354,7 @@ const Navbar = () => {
       </div>
 
       {isOpen && (
-        <div className="md:hidden bg-white border-t border-gray-100">
+        <div className={mobilePanelClass}>
           <div className="px-4 pt-2 pb-6 space-y-1">
             {navLinks.map((link) =>
               link.dropdown ? (
