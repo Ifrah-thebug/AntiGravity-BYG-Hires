@@ -1086,6 +1086,98 @@ async function saveBookingRecord({
   });
 }
 
+/** intro_bookings row by its Cal booking uid (webhooks, admin actions). */
+async function getBookingByCalUid(calUid) {
+  const uid = String(calUid || '').trim();
+  if (!uid) return null;
+  if (supabaseAdmin) {
+    const { data, error } = await supabaseAdmin
+      .from('intro_bookings')
+      .select('*')
+      .eq('cal_uid', uid)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    throwIfSupabaseError(error, 'lookup intro_bookings by cal_uid');
+    return data;
+  }
+  return db.getIntroBookingByCalUid ? db.getIntroBookingByCalUid(uid) : null;
+}
+
+/**
+ * Move a booking to a new time after Cal has moved it (admin reschedule or Cal webhook).
+ * Reserves a slot row at the new time, frees the old one, and points the booking at it.
+ * Cal is already the source of truth here, so a clash on our side never blocks the update:
+ * if the new slot cannot be reserved the booking is still updated (slot_id kept as is).
+ */
+async function moveBookingToTime(row, { uid, start, end, meetingUrl, title, timeZone, reservedSlotId } = {}) {
+  if (!row?.id) throw new Error('Booking row is required.');
+  if (!start || Number.isNaN(new Date(start).getTime())) {
+    throw new Error('A valid new start time is required.');
+  }
+  const startIso = normalizeInstant(start);
+  const endIso = end && !Number.isNaN(new Date(end).getTime()) ? normalizeInstant(end) : slotEndFromStart(startIso);
+  const talentKey = row.talent_id || row.talentId;
+  const oldSlotId = row.slot_id || row.slotId || null;
+  const rawOldStart = row.start_at || row.start;
+  const oldStart = rawOldStart && !Number.isNaN(new Date(rawOldStart).getTime()) ? normalizeInstant(rawOldStart) : null;
+  const tz = timeZone || (talentKey ? await getTalentSchedulingTimezone(talentKey) : DISPLAY_TZ);
+
+  let newSlotId = oldSlotId;
+  if (reservedSlotId) {
+    // Caller already reserved the new time (admin reschedule reserves before calling Cal).
+    newSlotId = reservedSlotId;
+    if (oldSlotId && oldSlotId !== newSlotId) {
+      await releaseReservedSlot(oldSlotId).catch((err) =>
+        console.warn('moveBookingToTime release old slot:', err?.message || err)
+      );
+    }
+  } else if (talentKey && oldStart !== startIso) {
+    try {
+      const reserved = await reserveBookedSlot(talentKey, startIso, tz);
+      newSlotId = reserved.id;
+      if (oldSlotId && oldSlotId !== newSlotId) {
+        await releaseReservedSlot(oldSlotId).catch((err) =>
+          console.warn('moveBookingToTime release old slot:', err?.message || err)
+        );
+      }
+    } catch (err) {
+      console.warn('moveBookingToTime reserve new slot:', err?.message || err);
+    }
+  }
+
+  const updates = {
+    cal_uid: uid || row.cal_uid || null,
+    start_at: startIso,
+    end_at: endIso,
+    status: 'confirmed',
+    slot_id: newSlotId,
+  };
+  if (meetingUrl !== undefined) updates.meeting_url = meetingUrl || row.meeting_url || null;
+  if (title) updates.title = title;
+
+  if (supabaseAdmin) {
+    const { data, error } = await supabaseAdmin
+      .from('intro_bookings')
+      .update(updates)
+      .eq('id', row.id)
+      .select()
+      .maybeSingle();
+    throwIfSupabaseError(error, 'move intro_bookings');
+    return data;
+  }
+  await db.updateIntroBookingAndSlotFromCal({
+    bookingId: row.id,
+    slotId: oldSlotId,
+    cal: { uid: updates.cal_uid, title: updates.title || row.title, meetingUrl: updates.meeting_url },
+    startIso,
+    endIso,
+    dayKey: dateKeyInTimezone(startIso, tz),
+    now: new Date().toISOString(),
+  });
+  return getBookingById(row.id);
+}
+
 function formatBookingForClient(row) {
   if (!row) return null;
   return {
@@ -1137,6 +1229,8 @@ module.exports = {
   reserveBookedSlot,
   releaseReservedSlot,
   confirmReservedSlot,
+  getBookingByCalUid,
+  moveBookingToTime,
   bookAutoSlot,
   upsertClientByEmail,
   saveBookingRecord,

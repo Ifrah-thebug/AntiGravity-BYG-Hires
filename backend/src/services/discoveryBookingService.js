@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const introSlots = require('./introSlotsService');
 const clientActivation = require('./clientActivationService');
 const discoveryStore = require('./discoveryBookingStore');
+const introWebhook = require('./introWebhookService');
 
 function getDiscoverySlug() {
   return String(process.env.CAL_DISCOVERY_SLUG || 'discovery-call').trim().toLowerCase();
@@ -236,12 +237,17 @@ async function processCalWebhookBody(rawBody, signatureHeader) {
 
   if (triggerEvent === 'BOOKING_CANCELLED' || triggerEvent === 'BOOKING_CANCELED') {
     const result = await handleDiscoveryBookingCancelled(payload);
-    return { ok: true, ...result };
+    if (result.handled || result.reason !== 'not_discovery_event') return { ok: true, ...result };
+    // Not a discovery call → intro / screening call booked through our site.
+    const intro = await introWebhook.handleIntroBookingCancelled(payload);
+    return { ok: true, ...intro };
   }
 
   if (triggerEvent === 'BOOKING_RESCHEDULED') {
     const result = await handleDiscoveryBookingRescheduled(payload);
-    return { ok: true, ...result };
+    if (result.handled || result.reason !== 'not_discovery_event') return { ok: true, ...result };
+    const intro = await introWebhook.handleIntroBookingRescheduled(payload);
+    return { ok: true, ...intro };
   }
 
   return { ok: true, handled: false, reason: 'ignored_trigger', triggerEvent };

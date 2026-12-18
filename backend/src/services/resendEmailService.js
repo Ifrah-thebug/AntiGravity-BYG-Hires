@@ -174,6 +174,11 @@ function buildActivationEmailHtml({ name, talentName, activationUrl, bookingCont
  * @param {{ to: string, name?: string, talentName?: string, token: string }} params
  * @returns {Promise<{ id: string, activationUrl: string, redirectedTo?: string }>}
  */
+/** Replies to any BYG email land in a real inbox (Resend's From address is send-only). */
+function getReplyToAddress() {
+  return String(process.env.RESEND_REPLY_TO || 'hr@bnyahyagroup.com').trim();
+}
+
 async function sendClientActivationEmail({ to, name, talentName, token, bookingContext, nextPath }) {
   const intended = String(to || '').trim().toLowerCase();
   if (!intended) throw new Error('Recipient email is required');
@@ -204,6 +209,7 @@ async function sendClientActivationEmail({ to, name, talentName, token, bookingC
 
   const { data, error } = await resend.emails.send({
     from,
+    replyTo: getReplyToAddress(),
     to: [recipient],
     subject,
     html,
@@ -317,6 +323,7 @@ async function sendTransactionalEmail({ to, subject, html, logLabel }) {
 
   const { data, error } = await resend.emails.send({
     from,
+    replyTo: getReplyToAddress(),
     to: [recipient],
     subject,
     html,

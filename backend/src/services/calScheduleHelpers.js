@@ -404,6 +404,50 @@ async function waitForCalMeetingUrl(uid, { attempts = 5, delayMs = 1200 } = {}) 
   return null;
 }
 
+/** Bookings API version used for create/get/cancel/reschedule (HR's API key is the organizer). */
+const CAL_BOOKINGS_API_VERSION = process.env.CAL_BOOKINGS_API_VERSION || '2024-08-13';
+
+/** Cancel a Cal booking as the organizer. Cal emails everyone. Returns Cal's booking data. */
+async function cancelCalBooking(uid, reason) {
+  const id = String(uid || '').trim();
+  if (!id) throw new Error('Cal booking uid is required.');
+  if (!getCalApiKey()) throw new Error('CAL_API_KEY is not set.');
+  const data = await calFetch(`/v2/bookings/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    body: { cancellationReason: String(reason || 'Cancelled by BYG Hires').slice(0, 500) },
+    accessToken: getCalApiKey(),
+    apiVersion: CAL_BOOKINGS_API_VERSION,
+  });
+  return data?.data ?? data;
+}
+
+/**
+ * Move a Cal booking to a new start time as the organizer. Cal creates a NEW booking uid
+ * (old one is marked rescheduled) and emails everyone. Returns { uid, start, end, meetingUrl, title }.
+ */
+async function rescheduleCalBooking(uid, startIso, reason) {
+  const id = String(uid || '').trim();
+  if (!id) throw new Error('Cal booking uid is required.');
+  if (!getCalApiKey()) throw new Error('CAL_API_KEY is not set.');
+  const body = { start: new Date(startIso).toISOString() };
+  if (reason) body.reschedulingReason = String(reason).slice(0, 500);
+  const data = await calFetch(`/v2/bookings/${encodeURIComponent(id)}/reschedule`, {
+    method: 'POST',
+    body,
+    accessToken: getCalApiKey(),
+    apiVersion: CAL_BOOKINGS_API_VERSION,
+  });
+  const booking = data?.data ?? data;
+  return {
+    uid: booking?.uid || null,
+    start: booking?.start || booking?.startTime || body.start,
+    end: booking?.end || booking?.endTime || null,
+    meetingUrl: extractMeetingUrl(booking),
+    title: booking?.title || null,
+    raw: booking,
+  };
+}
+
 module.exports = {
   DEFAULT_BOOKING_TIMEZONE,
   resolveIanaTimezone,
@@ -419,4 +463,6 @@ module.exports = {
   extractMeetingUrl,
   waitForCalMeetingUrl,
   getCalApiKey,
+  cancelCalBooking,
+  rescheduleCalBooking,
 };

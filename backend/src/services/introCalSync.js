@@ -136,6 +136,8 @@ async function syncTalentUpcomingBookings(talentKey) {
 }
 
 module.exports = {
+  fetchCalBookingByUid,
+  mapCalBooking,
   syncClientTalentBooking,
   syncTalentUpcomingBookings,
   syncOneBookingRow,

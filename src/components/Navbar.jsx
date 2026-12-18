@@ -30,6 +30,7 @@ const ADMIN_NAV_LINKS = [
   { name: 'Workforce', href: '/admin/workforce' },
   { name: 'Ambassadors', href: '/admin/ambassadors' },
   { name: 'Browse Clients', href: '/admin/clients' },
+  { name: 'Intro Calls', href: '/admin/intros' },
   { name: 'Profile reviews', href: '/admin/profile-reviews' },
 ];
 
