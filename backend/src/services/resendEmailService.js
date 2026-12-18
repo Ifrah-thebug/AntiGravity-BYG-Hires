@@ -249,7 +249,7 @@ function buildTalentActivationEmailHtml({
       <p style="margin: 0 0 8px;"><strong>After your profile is set up, complete these steps:</strong></p>
       <ol style="margin: 0 0 12px; padding-left: 20px;">
         <li style="margin-bottom: 6px;">Submit your profile for admin review so you can go live on the talent directory</li>
-        <li style="margin-bottom: 6px;">Connect your calendar and publish intro availability so clients can book calls</li>
+        <li style="margin-bottom: 6px;">Connect your calendar so clients can book intro calls when you are free</li>
         <li style="margin-bottom: 6px;">Take at least one skills assessment to show verified expertise</li>
         <li style="margin-bottom: 6px;">Add portfolio projects (optional, but helps you stand out)</li>
       </ol>
@@ -761,8 +761,8 @@ function buildPublishSlotsNudgeEmailHtml({ name, ambassadorName, portalUrl, mode
   const from = ambassadorName ? ` by <strong>${ambassadorName}</strong>` : '';
   const isCalendar = mode === 'calendar';
   const body = isCalendar
-    ? `<p style="margin: 0 0 12px;">Your BYG Hires ambassador${from} asked you to <strong>connect your calendar</strong> in the talent portal so intro times can be published and a screening call can be booked.</p>
-  <p style="margin: 0 0 12px;">Open your portal → connect Cal.com → then publish at least one intro slot.</p>`
+    ? `<p style="margin: 0 0 12px;">Your BYG Hires ambassador${from} asked you to <strong>connect your calendar</strong> in the talent portal so a screening call can be booked.</p>
+  <p style="margin: 0 0 12px;">Open your portal → connect Cal.com. That's it — your free times are picked up automatically from your calendar.</p>`
     : `<p style="margin: 0 0 12px;">Your BYG Hires ambassador${from} asked you to <strong>publish intro availability</strong> so a screening call can be booked.</p>
   <p style="margin: 0 0 12px;">In your talent portal: connect Cal.com if you have not already, then publish at least one intro slot.</p>`;
   const cta = isCalendar ? 'Connect calendar' : 'Publish intro slots';
@@ -849,7 +849,7 @@ function buildHrScreenBookedEmailHtml({ name, ambassadorName, whenLabel, meeting
 <body style="font-family: Montserrat, Arial, sans-serif; line-height: 1.6; color: #111; max-width: 560px; margin: 0 auto; padding: 24px;">
   ${buildEmailLogoHtml()}
   <p style="margin: 0 0 12px;">${greeting}</p>
-  <p style="margin: 0 0 12px;">${who} booked a <strong>screening call</strong> with you on one of your published intro times.</p>
+  <p style="margin: 0 0 12px;">${who} booked a <strong>screening call</strong> with you at a time your calendar shows you as free.</p>
   ${whenLabel ? `<p style="margin: 0 0 12px;"><strong>When:</strong> ${whenLabel}</p>` : ''}
   <p style="margin: 24px 0;">
     ${

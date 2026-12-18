@@ -34,13 +34,15 @@ const GUIDE_STEPS = [
     short: 'Only when a client requests it — speak with our AI interviewer about your role.',
     icon: Mic,
   },
-  {
-    id: 'timings',
-    step: 4,
-    title: 'Publish intro timings',
-    short: 'Choose slots on this page so clients can see when you are free.',
-    icon: Clock,
-  },
+  // LEGACY (published intro slots): talents no longer publish timings — clients book from
+  // their connected calendar (step 1).
+  // {
+  //   id: 'timings',
+  //   step: 4,
+  //   title: 'Publish intro timings',
+  //   short: 'Choose slots on this page so clients can see when you are free.',
+  //   icon: Clock,
+  // },
 ];
 
 function GuideHeader({ doneById, visibleSteps, onClose }) {
@@ -367,6 +369,7 @@ export default function TalentGuideModal({
                     <Mic size={14} /> AI voice interview
                   </Link>
                 )}
+                {/* LEGACY (published intro slots): "Set timings" button removed — no slots to publish.
                 {!introSlotsPublished && (
                   <button
                     type="button"
@@ -375,7 +378,7 @@ export default function TalentGuideModal({
                   >
                     <Clock size={14} /> Set timings
                   </button>
-                )}
+                )} */}
               </motion.div>
             </div>
 

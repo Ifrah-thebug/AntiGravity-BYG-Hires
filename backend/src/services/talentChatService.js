@@ -140,7 +140,7 @@ function buildSystemPrompt(ctx) {
 WAITLIST MODE (directory_status = pending_review):
 - The talent already submitted their profile — it is on the admin review waitlist.
 - Do NOT suggest changing or uploading their profile photo unless they explicitly ask.
-- You MAY still suggest: connecting Cal.com calendar, skills tests, pricing tweaks (with pricingTip), portfolio projects, and intro availability.
+- You MAY still suggest: connecting Cal.com calendar, skills tests, pricing tweaks (with pricingTip), portfolio projects, and keeping their Cal.com calendar up to date (talents do NOT publish intro slots — clients book from the free times in their connected calendar).
 - Speak like a helpful teammate, not a robot reading a checklist. No stiff "Step 1 / Step 2" language.
 - If calendarConnected is false, warmly encourage connecting their calendar — clients can book intros as soon as they're approved.
 - Skills tests and portfolio work help them stand out while waiting.
@@ -456,7 +456,7 @@ function buildWelcomeMessage(ctx) {
     } else if (!ctx.assessmentCount) {
       reply += ' Your profile is on the review waitlist and your calendar is already linked — you\'re ahead of the game. A skills test is a great way to stand out while the team reviews your profile.';
     } else {
-      reply += ' Your profile is in the review queue and you\'re in solid shape. Happy to help with intro availability or anything else while you wait.';
+      reply += ' Your profile is in the review queue and you\'re in solid shape. Happy to help with your calendar setup or anything else while you wait.';
     }
   } else if (status === 'changes_requested') {
     reply += ' Admin sent feedback on your profile. I can help you fix those items and resubmit.';

@@ -3,6 +3,7 @@
  */
 const CAL_API_VERSION = process.env.CAL_API_VERSION || '2024-06-14';
 const CAL_SLOTS_API_VERSION = process.env.CAL_SLOTS_API_VERSION || '2024-06-14';
+const CAL_DYNAMIC_SLOTS_API_VERSION = process.env.CAL_DYNAMIC_SLOTS_API_VERSION || '2024-09-04';
 const CAL_API_BASE = (process.env.CAL_API_BASE || 'https://api.cal.com').replace(/\/+$/, '');
 const DEFAULT_BOOKING_TIMEZONE = process.env.CAL_BOOKING_TIMEZONE || 'Asia/Karachi';
 
@@ -98,6 +99,60 @@ async function fetchSlotsForUser({ username, eventTypeId, startDate, endDate, ti
   return flattenCalSlotsResponse(data);
 }
 
+/** GET /v2/slots (2024-09-04) returns { data: { "YYYY-MM-DD": [{ start }] } }. */
+function flattenSlotsByDate(payload) {
+  const byDate = payload?.data?.slots ?? payload?.data ?? payload?.slots;
+  if (!byDate || typeof byDate !== 'object' || Array.isArray(byDate)) return [];
+  const flat = [];
+  for (const entries of Object.values(byDate)) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const raw = typeof entry === 'string' ? entry : entry?.start || entry?.time;
+      if (!raw) continue;
+      const t = new Date(raw).getTime();
+      if (!Number.isNaN(t)) flat.push({ start: new Date(t).toISOString() });
+    }
+  }
+  return flat.sort((a, b) => new Date(a.start) - new Date(b.start));
+}
+
+/**
+ * Times when ALL usernames are free (Cal dynamic group availability).
+ * Needs no event type on the talent's own Cal account — only a connected calendar.
+ */
+async function fetchDynamicGroupSlots({ usernames, startDate, endDate, timeZone, duration = 30 }) {
+  const params = new URLSearchParams({
+    usernames: usernames.join(','),
+    // Cal rejects a usernames query without this field (verified live); empty = users not in a
+    // Cal organization. Set CAL_ORGANIZATION_SLUG if HR/talents ever move into a Cal org.
+    organizationSlug: String(process.env.CAL_ORGANIZATION_SLUG || ''),
+    start: startDate,
+    end: endDate,
+    timeZone,
+    duration: String(duration),
+  });
+  // Public endpoint: no API key needed (and an expired key would make it fail).
+  const data = await calFetch(`/v2/slots?${params.toString()}`, {
+    apiVersion: CAL_DYNAMIC_SLOTS_API_VERSION,
+  });
+  return flattenSlotsByDate(data);
+}
+
+/**
+ * Pick `count` times spread across the day: split the sorted list into equal parts
+ * and take the middle of each part. Deterministic, so every visitor sees the same times.
+ */
+function pickSpreadSlots(daySlots, count = 3) {
+  const sorted = [...(daySlots || [])].sort((a, b) => new Date(a.start) - new Date(b.start));
+  if (sorted.length <= count) return sorted;
+  const picked = [];
+  for (let i = 0; i < count; i += 1) {
+    const idx = Math.floor(((i + 0.5) * sorted.length) / count);
+    picked.push(sorted[Math.min(idx, sorted.length - 1)]);
+  }
+  return picked;
+}
+
 function normalizeSlotInstant(iso) {
   return new Date(iso).toISOString();
 }
@@ -156,25 +211,46 @@ async function fetchAvailabilitySets({
     throw new Error(`HR Cal account "${hrUsername}" has no event type "${eventSlug}".`);
   }
 
-  let talentEventTypeId = await resolveEventTypeId(talentUsername, eventSlug);
-  if (!talentEventTypeId) talentEventTypeId = hrEventTypeId;
+  // HR side: HR's real intro event type (respects its notice period, buffers and limits).
+  const hrSlotsPromise = fetchSlotsForUser({
+    username: hrUsername,
+    eventTypeId: hrEventTypeId,
+    startDate: startStr,
+    endDate: endStr,
+    timeZone: hrTimeZone,
+  });
+  // Mark handled now; awaited (and rethrown) below. Avoids an unhandled rejection crash
+  // if the talent-side request throws first.
+  hrSlotsPromise.catch(() => {});
 
-  const [hrSlots, talentSlots] = await Promise.all([
-    fetchSlotsForUser({
-      username: hrUsername,
-      eventTypeId: hrEventTypeId,
+  // Talent side: Cal dynamic-group availability for HR + talent together. This reads the
+  // talent's connected calendar + working hours and needs no event type on their account.
+  // Never fall back to HR's event type here — that would silently ignore the talent's calendar.
+  let talentSlots;
+  try {
+    talentSlots = await fetchDynamicGroupSlots({
+      usernames: [hrUsername, talentUsername],
       startDate: startStr,
       endDate: endStr,
-      timeZone: hrTimeZone,
-    }),
-    fetchSlotsForUser({
+      timeZone: talentTz,
+    });
+  } catch (dynamicErr) {
+    const talentEventTypeId = await resolveEventTypeId(talentUsername, eventSlug).catch(() => null);
+    if (!talentEventTypeId) {
+      throw new Error(
+        `Could not read Cal.com availability for "${talentUsername}": ${dynamicErr?.message || dynamicErr}`
+      );
+    }
+    console.warn('[cal] dynamic slots failed, using talent event type:', dynamicErr?.message || dynamicErr);
+    talentSlots = await fetchSlotsForUser({
       username: talentUsername,
       eventTypeId: talentEventTypeId,
       startDate: startStr,
       endDate: endStr,
       timeZone: talentTz,
-    }),
-  ]);
+    });
+  }
+  const hrSlots = await hrSlotsPromise;
 
   const mutual = intersectSlotLists(hrSlots, talentSlots);
   const hrSet = new Set(hrSlots.map((s) => normalizeSlotInstant(s.start)));
@@ -334,6 +410,8 @@ module.exports = {
   normalizeEventSlug,
   dateKeyInTimezone,
   groupSlotsByDay,
+  pickSpreadSlots,
+  fetchDynamicGroupSlots,
   fetchAvailabilitySets,
   isInstantBookable,
   normalizeSlotInstant,

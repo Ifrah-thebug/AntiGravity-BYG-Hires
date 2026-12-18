@@ -134,9 +134,10 @@ function buildOnboardingChecklist(ctx) {
     if (!ctx.assessmentCount) {
       items.push({ id: 'assessment', label: 'Take a skills test', done: false, priority: 2 });
     }
-    if (ctx.calendarConnected && !ctx.introSlotsCount) {
-      items.push({ id: 'intro-slots', label: 'Set intro availability', done: false, priority: 3 });
-    }
+    // LEGACY: talents no longer publish intro slots (times come from their connected calendar).
+    // if (ctx.calendarConnected && !ctx.introSlotsCount) {
+    //   items.push({ id: 'intro-slots', label: 'Set intro availability', done: false, priority: 3 });
+    // }
     if (!ctx.portfolioProjectCount) {
       items.push({ id: 'portfolio', label: 'Add portfolio projects', done: false, priority: 4 });
     }
@@ -147,9 +148,10 @@ function buildOnboardingChecklist(ctx) {
     if (!ctx.assessmentCount) {
       items.push({ id: 'assessment', label: 'Take a skills test', done: false, priority: 7 });
     }
-    if (!ctx.introSlotsCount) {
-      items.push({ id: 'intro-slots', label: 'Publish intro availability', done: false, priority: 8 });
-    }
+    // LEGACY: talents no longer publish intro slots (times come from their connected calendar).
+    // if (!ctx.introSlotsCount) {
+    //   items.push({ id: 'intro-slots', label: 'Publish intro availability', done: false, priority: 8 });
+    // }
     if (!ctx.portfolioProjectCount) {
       items.push({ id: 'portfolio', label: 'Add portfolio projects', done: false, priority: 9 });
     }

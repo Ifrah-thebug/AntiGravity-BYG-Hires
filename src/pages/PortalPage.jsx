@@ -51,19 +51,21 @@ import {
   REVIEW_ISSUE_OPTIONS,
 } from '../lib/profileReview';
 
-const INTRO_API_BASE = (import.meta.env.VITE_BACKEND_URL || 'http://localhost:5001').replace(/\/$/, '');
+// const INTRO_API_BASE = (import.meta.env.VITE_BACKEND_URL || 'http://localhost:5001').replace(/\/$/, ''); // legacy, see below
 
-async function fetchIntroSlotsPublished(talentId) {
-  if (!talentId) return false;
-  try {
-    const resp = await fetch(`${INTRO_API_BASE}/api/intro/my-slots/${encodeURIComponent(talentId)}`);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) return false;
-    return (data.slots || []).some((s) => s.status === 'open' || s.status === 'held');
-  } catch {
-    return false;
-  }
-}
+// LEGACY (published intro slots): talents no longer publish slots — "intro ready" now simply
+// means the calendar is connected (see loadProfile below).
+// async function fetchIntroSlotsPublished(talentId) {
+//   if (!talentId) return false;
+//   try {
+//     const resp = await fetch(`${INTRO_API_BASE}/api/intro/my-slots/${encodeURIComponent(talentId)}`);
+//     const data = await resp.json().catch(() => ({}));
+//     if (!resp.ok) return false;
+//     return (data.slots || []).some((s) => s.status === 'open' || s.status === 'held');
+//   } catch {
+//     return false;
+//   }
+// }
 
 function ActionIconWithCheck({ icon: Icon, done }) {
   return (
@@ -145,7 +147,7 @@ function buildStrengthenTiles({
   tiles.push({
     id: 'intro',
     label: 'Client intro scheduling',
-    description: 'Jump to available slots and upcoming intro calls on this page.',
+    description: 'Clients book from your connected calendar. See upcoming intro calls on this page.',
     onClick: scrollToClientIntroSection,
     icon: Video,
     done: introSlotsPublished,
@@ -509,7 +511,8 @@ const PortalPage = () => {
 
     const talentId = data.id;
     const assessmentPromise = fetchAssessmentStatus().catch(() => null);
-    const introPromise = talentId ? fetchIntroSlotsPublished(talentId) : Promise.resolve(false);
+    // LEGACY: const introPromise = talentId ? fetchIntroSlotsPublished(talentId) : Promise.resolve(false);
+    const introPromise = Promise.resolve(Boolean(talentId && data.cal_username));
     const interviewPromise = fetchVoiceInterviewStatus().catch(() => null);
 
     const [assessment, introPublished, interviewStatus] = await Promise.all([
@@ -1148,7 +1151,8 @@ const PortalPage = () => {
             </p>
             <h3 className="font-black text-lg text-gray-900 tracking-tight">Intro scheduling</h3>
             <p className="text-xs text-gray-500 font-medium mt-2 leading-relaxed">
-              Publish when you are free for intro calls, and see confirmed bookings in one place.
+              Clients book intro calls from the free times in your connected calendar — no slots to
+              publish. Confirmed bookings show here.
             </p>
           </div>
           <TalentIntroAvailability

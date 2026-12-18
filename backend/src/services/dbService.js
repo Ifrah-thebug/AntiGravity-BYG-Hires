@@ -262,6 +262,42 @@ module.exports = {
     return slot;
   },
 
+  /** Auto-slots: claim a time as 'booked'. Returns null if that time is already booked. */
+  async reserveIntroSlot(row) {
+    const db = readDB();
+    const startKey = new Date(row.start_at).toISOString();
+    const existing = db.introSlots.find(
+      (s) =>
+        (s.talentId || s.talent_id) === row.talent_id &&
+        new Date(s.start_at || s.start).toISOString() === startKey
+    );
+    if (existing) {
+      if (existing.status === 'booked') return null;
+      Object.assign(existing, row, { dayKey: row.day_key, end: row.end_at });
+      writeDB(db);
+      return existing;
+    }
+    const slot = {
+      id: uuidv4(),
+      talentId: row.talent_id,
+      ...row,
+      createdAt: new Date().toISOString(),
+    };
+    db.introSlots.push(slot);
+    writeDB(db);
+    return slot;
+  },
+
+  async setIntroSlotStatus(slotId, status, nowIso) {
+    const db = readDB();
+    const slot = db.introSlots.find((s) => s.id === slotId);
+    if (!slot) return null;
+    slot.status = status;
+    slot.updated_at = nowIso;
+    writeDB(db);
+    return slot;
+  },
+
   async getIntroBookingByClientTalent(talentId, clientEmail) {
     const db = readDB();
     const now = Date.now();

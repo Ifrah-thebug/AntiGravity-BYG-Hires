@@ -204,7 +204,8 @@ function ScheduleIntroPanel({
             <span className="font-bold text-black">{formatDisplayName(talent.name)}</span>
           </p>
           <p className="text-[11px] text-gray-400 font-semibold mt-2 leading-relaxed">
-            Choose a time the talent published. Cal.com sends invites to you, HR, and the talent.
+            Pick one of the times when the talent and our team are both free. Cal.com sends invites
+            to you, HR, and the talent.
           </p>
         </div>
 

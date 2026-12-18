@@ -45,9 +45,11 @@ function mapReviewRow(row, slotMeta = {}) {
   const recentPastSlots = Array.isArray(slotMeta.recentPastSlots)
     ? slotMeta.recentPastSlots
     : [];
-  const slotsPublished = Boolean(
-    openCount || upcomingScreen || slotMeta.hadPublishedSlots || recentPastSlots.length
-  );
+  // Talents no longer publish slots: a connected calendar means screens can be booked
+  // (times are computed live from Cal when the ambassador opens "Book screen").
+  const calConnected = Boolean(row.cal_username);
+  // LEGACY: const slotsPublished = Boolean(openCount || upcomingScreen || slotMeta.hadPublishedSlots || recentPastSlots.length);
+  const slotsPublished = calConnected;
   return {
     id: row.id,
     userId: row.user_id,
@@ -64,16 +66,19 @@ function mapReviewRow(row, slotMeta = {}) {
     submittedAt: row.submitted_at || null,
     reviewedAt: row.reviewed_at || null,
     approvedAt: row.approved_at || null,
-    calConnected: Boolean(row.cal_username),
+    calConnected,
     slotsPublished,
     openSlotCount: openCount,
     openSlots,
     recentPastSlots,
     nextSlotStart: slotMeta.nextStart || openSlots[0]?.start || null,
     upcomingScreen,
-    canNudgeSlots: !openCount && !upcomingScreen,
-    canBookScreen: openCount > 0 && !upcomingScreen,
-    nudgeMode: row.cal_username ? 'slots' : 'calendar',
+    // LEGACY: canNudgeSlots: !openCount && !upcomingScreen,
+    // LEGACY: canBookScreen: openCount > 0 && !upcomingScreen,
+    // LEGACY: nudgeMode: row.cal_username ? 'slots' : 'calendar',
+    canNudgeSlots: !calConnected && !upcomingScreen,
+    canBookScreen: calConnected && !upcomingScreen,
+    nudgeMode: 'calendar',
     lastNudgeAt: row.intro_slot_nudge_at || null,
     lastNudgeKind: row.intro_nudge_kind || null,
     monthlyFeeUsd: row.monthly_fee_usd ?? null,
@@ -203,50 +208,55 @@ async function slotMetaForTalent(profileOrKey) {
     };
   }
 
-  let open = [];
-  let anyFutureOrRecent = [];
-  try {
-    open = await introSlots.listSlotsForTalent(talentKey, { statuses: ['open', 'held'] });
-  } catch (err) {
-    console.warn('[ambassador-internal] slots:', err?.message || err);
-  }
-
-  // Booked / expired / recent past still prove the talent published availability.
-  try {
-    anyFutureOrRecent = await introSlots.listSlotsForTalent(talentKey, {
-      statuses: ['open', 'held', 'booked', 'expired'],
-    });
-  } catch (err) {
-    console.warn('[ambassador-internal] slot history:', err?.message || err);
-  }
-
-  // If nothing is still bookable, surface recently published times (even if past).
-  let recentPastSlots = [];
-  if (!open.length) {
-    try {
-      if (supabaseAdmin) {
-        const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
-        const { data: pastRows, error: pastErr } = await supabaseAdmin
-          .from('talent_intro_slots')
-          .select('*')
-          .eq('talent_id', talentKey)
-          .in('status', ['open', 'held', 'booked', 'expired'])
-          .gte('start_at', since)
-          .order('start_at', { ascending: false })
-          .limit(8);
-        if (!pastErr) {
-          recentPastSlots = (pastRows || []).map((row) => ({
-            id: row.id,
-            start: row.start_at || row.start,
-            end: row.end_at || row.end || null,
-            status: row.status || 'expired',
-          }));
-        }
-      }
-    } catch (err) {
-      console.warn('[ambassador-internal] past slots:', err?.message || err);
-    }
-  }
+  // ── LEGACY (published intro slots) — published open / recent slots per talent. ──
+//   let open = [];
+//   let anyFutureOrRecent = [];
+//   try {
+//     open = await introSlots.listSlotsForTalent(talentKey, { statuses: ['open', 'held'] });
+//   } catch (err) {
+//     console.warn('[ambassador-internal] slots:', err?.message || err);
+//   }
+//
+//   // Booked / expired / recent past still prove the talent published availability.
+//   try {
+//     anyFutureOrRecent = await introSlots.listSlotsForTalent(talentKey, {
+//       statuses: ['open', 'held', 'booked', 'expired'],
+//     });
+//   } catch (err) {
+//     console.warn('[ambassador-internal] slot history:', err?.message || err);
+//   }
+//
+//   // If nothing is still bookable, surface recently published times (even if past).
+//   let recentPastSlots = [];
+//   if (!open.length) {
+//     try {
+//       if (supabaseAdmin) {
+//         const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+//         const { data: pastRows, error: pastErr } = await supabaseAdmin
+//           .from('talent_intro_slots')
+//           .select('*')
+//           .eq('talent_id', talentKey)
+//           .in('status', ['open', 'held', 'booked', 'expired'])
+//           .gte('start_at', since)
+//           .order('start_at', { ascending: false })
+//           .limit(8);
+//         if (!pastErr) {
+//           recentPastSlots = (pastRows || []).map((row) => ({
+//             id: row.id,
+//             start: row.start_at || row.start,
+//             end: row.end_at || row.end || null,
+//             status: row.status || 'expired',
+//           }));
+//         }
+//       }
+//     } catch (err) {
+//       console.warn('[ambassador-internal] past slots:', err?.message || err);
+//     }
+//   }
+  // ── END LEGACY ──
+  const open = [];
+  const anyFutureOrRecent = [];
+  const recentPastSlots = [];
 
   let upcomingScreen = null;
   try {
@@ -370,8 +380,14 @@ async function nudgePublishSlotsForUser(userId, profileKey) {
   }
 
   const meta = await slotMetaForTalent(profile);
-  if (meta.openCount > 0) {
-    throw deny('This talent already has published intro slots.', 'SLOTS_ALREADY_PUBLISHED', 400);
+  // LEGACY: if (meta.openCount > 0) throw deny('This talent already has published intro slots.', ...)
+  // Talents no longer publish slots — once Cal is connected there is nothing to nudge.
+  if (profile.cal_username) {
+    throw deny(
+      'This talent has already connected their calendar — you can book a screen directly.',
+      'CALENDAR_ALREADY_CONNECTED',
+      400
+    );
   }
   if (meta.upcomingScreen) {
     throw deny('A screening is already booked with this talent.', 'SCREEN_ALREADY_BOOKED', 400);
@@ -468,9 +484,17 @@ async function listScreenSlotsForUser(userId, talentKey) {
   }
 
   const meta = await slotMetaForTalent(ctx.talentKey);
+  // ── LEGACY (published intro slots) — screen times from published slots. ──
+//   let slots = [];
+//   try {
+//     slots = await introSlots.listSlotsForTalent(ctx.talentKey, { statuses: ['open'] });
+//   } catch (err) {
+//     throw deny(err.message || 'Could not load slots.', 'SLOTS_FAILED', 500);
+//   }
+  // ── END LEGACY ──
   let slots = [];
   try {
-    slots = await introSlots.listSlotsForTalent(ctx.talentKey, { statuses: ['open'] });
+    ({ slots } = await introSlots.buildAutoSlots(ctx));
   } catch (err) {
     throw deny(err.message || 'Could not load slots.', 'SLOTS_FAILED', 500);
   }
@@ -520,45 +544,66 @@ async function bookScreenForUser(userId, { talentKey, slotId }) {
     };
   }
 
-  const rows = await introSlots.listSlotsForTalent(ctx.talentKey, { statuses: ['open'] });
-  const slot = rows.find((s) => s.id === slotId);
-  if (!slot || slot.status !== 'open') {
-    throw deny('That time is no longer available. Refresh and pick another slot.', 'SLOT_UNAVAILABLE', 409);
+  // ── LEGACY (published intro slots) — book screen from a published slot id. ──
+//   const rows = await introSlots.listSlotsForTalent(ctx.talentKey, { statuses: ['open'] });
+//   const slot = rows.find((s) => s.id === slotId);
+//   if (!slot || slot.status !== 'open') {
+//     throw deny('That time is no longer available. Refresh and pick another slot.', 'SLOT_UNAVAILABLE', 409);
+//   }
+//
+//   const bookedDays = await introSlots.getBookedDayKeys(ctx.talentKey);
+//   if (bookedDays.has(slot.dayKey)) {
+//     throw deny('This talent already has a booking that day.', 'DAY_BOOKED', 409);
+//   }
+//
+//   const hrUsername = String(process.env.CAL_USERNAME || '').trim().toLowerCase();
+//   const storedTalentTz = await introSlots.getTalentSchedulingTimezone(ctx.talentKey);
+//   const { hrSet, talentSet, mutualSet } = await calSchedule.fetchAvailabilitySets({
+//     hrUsername,
+//     talentUsername: ctx.calUsername,
+//     daysAhead: introSlots.INTRO_PUBLISH_DAYS,
+//     talentTimeZone: storedTalentTz,
+//   });
+//
+//   if (!calSchedule.isInstantBookable(slot.start, hrSet, talentSet, mutualSet)) {
+//     throw deny('This time is no longer available. Please pick another slot.', 'HR_OR_TALENT_BUSY', 409);
+//   }
+//
+//   const startIso = introSlots.normalizeInstant(slot.start);
+//   const calSaved = await calSchedule.createCalIntroBooking({
+//     talentId: ctx.talentKey,
+//     slotId,
+//     hrUsername,
+//     talentUsername: ctx.calUsername,
+//     talentEmail: ctx.email,
+//     talentName: ctx.name,
+//     startIso,
+//     name: ambassador.name || 'BYG Hires',
+//     email: guestEmail,
+//     title: 'BYG Screening Call',
+//   });
+//
+//   await introSlots.markSlotBooked(slotId);
+  // ── END LEGACY ──
+  // slotId is now the ISO start time of an auto slot.
+  let calSaved;
+  let startIso;
+  let bookedSlotId;
+  try {
+    ({ calSaved, startIso, slotId: bookedSlotId } = await introSlots.bookAutoSlot({
+      ctx,
+      startIso: slotId,
+      attendeeName: ambassador.name || 'BYG Hires',
+      attendeeEmail: guestEmail,
+      title: 'BYG Screening Call',
+    }));
+  } catch (err) {
+    if (err?.code && err?.status) {
+      const msg = err.code === 'DAY_BOOKED' ? 'This talent has no more bookings available that day.' : err.message;
+      throw deny(msg, err.code, err.status);
+    }
+    throw err;
   }
-
-  const bookedDays = await introSlots.getBookedDayKeys(ctx.talentKey);
-  if (bookedDays.has(slot.dayKey)) {
-    throw deny('This talent already has a booking that day.', 'DAY_BOOKED', 409);
-  }
-
-  const hrUsername = String(process.env.CAL_USERNAME || '').trim().toLowerCase();
-  const storedTalentTz = await introSlots.getTalentSchedulingTimezone(ctx.talentKey);
-  const { hrSet, talentSet, mutualSet } = await calSchedule.fetchAvailabilitySets({
-    hrUsername,
-    talentUsername: ctx.calUsername,
-    daysAhead: introSlots.INTRO_PUBLISH_DAYS,
-    talentTimeZone: storedTalentTz,
-  });
-
-  if (!calSchedule.isInstantBookable(slot.start, hrSet, talentSet, mutualSet)) {
-    throw deny('This time is no longer available. Please pick another slot.', 'HR_OR_TALENT_BUSY', 409);
-  }
-
-  const startIso = introSlots.normalizeInstant(slot.start);
-  const calSaved = await calSchedule.createCalIntroBooking({
-    talentId: ctx.talentKey,
-    slotId,
-    hrUsername,
-    talentUsername: ctx.calUsername,
-    talentEmail: ctx.email,
-    talentName: ctx.name,
-    startIso,
-    name: ambassador.name || 'BYG Hires',
-    email: guestEmail,
-    title: 'BYG Screening Call',
-  });
-
-  await introSlots.markSlotBooked(slotId);
 
   // Meet links often arrive a beat after Cal create — wait before Resend email.
   let meetingUrl = calSaved.meetingUrl || null;
@@ -572,7 +617,7 @@ async function bookScreenForUser(userId, { talentKey, slotId }) {
 
   const dbRow = await introSlots.saveBookingRecord({
     talentKey: ctx.talentKey,
-    slotId,
+    slotId: bookedSlotId,
     clientId: null,
     clientEmail: guestEmail,
     clientName: ambassador.name || 'BYG Hires',

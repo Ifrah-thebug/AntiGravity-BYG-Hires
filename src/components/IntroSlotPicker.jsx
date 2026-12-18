@@ -177,6 +177,23 @@ export default function IntroSlotPicker({
     [slots, selectedSlotId]
   );
 
+  /** Slots grouped by calendar day in the client's timezone (up to 3 per talent day). */
+  const slotsByDay = useMemo(() => {
+    const keyFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: clientTimeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const map = new Map();
+    for (const slot of [...slots].sort((a, b) => new Date(a.start) - new Date(b.start))) {
+      const key = keyFmt.format(new Date(slot.start));
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(slot);
+    }
+    return [...map.entries()].map(([key, daySlots]) => ({ key, slots: daySlots }));
+  }, [slots, clientTimeZone]);
+
   useEffect(() => {
     setGuestName(guestNameProp);
     setGuestEmail(guestEmailProp);
@@ -279,6 +296,8 @@ export default function IntroSlotPicker({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          // Auto slots: id is the ISO start time; send it explicitly as `start`.
+          start: selectedSlot?.start || selectedSlotId,
           slotId: selectedSlotId,
           talentId,
           name: guestName.trim(),
@@ -498,11 +517,51 @@ export default function IntroSlotPicker({
           <Calendar size={28} className="text-gray-300 mx-auto mb-2" />
           <p className="font-black text-sm text-gray-900">No intro times available</p>
           <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-            This talent has no open slots right now, or times are taken. Try again later.
+            This talent and our team have no shared free time in the next 15 days, or those days are
+            fully booked. Try again later.
           </p>
         </div>
       )}
 
+      {checkedEmail && !slotsLoading && slots.length > 0 && (
+        <div className="space-y-3 mb-4 sm:mb-6">
+          {slotsByDay.map((day) => (
+            <div key={day.key} className="rounded-xl sm:rounded-2xl border border-gray-100 bg-gray-50/70 p-3 sm:p-4">
+              <p className="text-xs font-black text-gray-900 mb-2.5">
+                {formatIntroWeekday(day.slots[0].start, clientTimeZone)}
+                <span className="text-gray-500 font-medium">
+                  {' · '}
+                  {formatIntroDate(day.slots[0].start, clientTimeZone)}
+                </span>
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {day.slots.map((slot) => {
+                  const active = selectedSlotId === slot.id;
+                  return (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => selectSlot(slot)}
+                      className={`min-h-[44px] rounded-xl border-2 px-3 py-2 text-sm font-bold transition-all ${
+                        active
+                          ? 'border-red bg-red/5 text-red shadow-md'
+                          : 'border-gray-100 bg-white text-gray-800 hover:border-gray-300'
+                      }`}
+                    >
+                      {formatIntroTime(slot.start, clientTimeZone)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          <p className="text-[10px] text-gray-400 uppercase tracking-wide">
+            30 min · {bookingTitle}
+          </p>
+        </div>
+      )}
+
+      {/* LEGACY (published intro slots): flat card grid, one card per published slot.
       {checkedEmail && !slotsLoading && slots.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3 mb-4 sm:mb-6">
           {slots.map((slot) => {
@@ -535,6 +594,7 @@ export default function IntroSlotPicker({
           })}
         </div>
       )}
+      END LEGACY */}
 
       {confirmBar}
     </div>

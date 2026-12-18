@@ -632,6 +632,19 @@ router.get('/connect/callback', async (req, res) => {
       userId,
     });
 
+    // Remember the talent's Cal.com timezone so intro days are split in their local time.
+    const calTimeZone = me?.timeZone || me?.user?.timeZone || '';
+    if (calTimeZone) {
+      try {
+        // Lazy require: introSlotsService is not otherwise needed by this router.
+        const introSlots = require('../services/introSlotsService');
+        const ctx = await introSlots.resolveTalentContext(talentId);
+        if (ctx?.talentKey) await introSlots.saveTalentSchedulingTimezone(ctx.talentKey, calTimeZone);
+      } catch (tzErr) {
+        console.warn('Cal.com callback timezone save:', tzErr?.message || tzErr);
+      }
+    }
+
     clientUrl.searchParams.set('cal', 'connected');
     return res.redirect(clientUrl.toString());
   } catch (error) {

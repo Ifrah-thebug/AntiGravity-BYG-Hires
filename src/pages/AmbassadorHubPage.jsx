@@ -850,7 +850,7 @@ export default function AmbassadorHubPage() {
             )}
             <p className="text-sm text-gray-500 font-medium mt-1">
               {isInternal
-                ? 'Invite your network, review their profiles, and book screening calls on published slots. Rewards still apply.'
+                ? 'Invite your network, review their profiles, and book screening calls from their connected calendar. Rewards still apply.'
                 : 'Invite people from your network — BYG handles the rest. This name appears on invite emails.'}
             </p>
           </div>
@@ -1459,7 +1459,7 @@ export default function AmbassadorHubPage() {
           {section === 'review' && isInternal && (
             <SectionShell
               title="Review your talent"
-              subtitle="Approve profiles and book screens here — candidate slot times show on each card. Ask to connect calendar when Cal is missing; ask to publish when calendar is connected but no open times."
+              subtitle="Approve profiles and book screens here — screen times come live from the candidate's connected calendar. Ask to connect calendar when Cal is missing."
             >
               <div className="relative mb-3 max-w-md">
                 <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -1536,7 +1536,7 @@ export default function AmbassadorHubPage() {
                               </span>
                             ) : row.slotsPublished ? (
                               <span className="px-2 py-0.5 rounded-full border text-[8px] font-black uppercase tracking-wider bg-blue-50 text-blue-800 border-blue-200">
-                                Slots were published
+                                Calendar connected
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full border text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-800 border-amber-200">
@@ -1673,7 +1673,7 @@ export default function AmbassadorHubPage() {
                             </button>
                             {!row.calConnected ? (
                               <p className="text-[9px] text-gray-400 font-medium max-w-[11rem]">
-                                Publish slots unlocks after they connect Cal.
+                                Screens can be booked once they connect Cal.
                               </p>
                             ) : null}
                           </div>
@@ -1695,7 +1695,7 @@ export default function AmbassadorHubPage() {
                           {screenLoading ? (
                             <Loader2 className="animate-spin text-gray-300" size={18} />
                           ) : !screenSlots.length ? (
-                            <p className="text-xs text-gray-400">No open slots right now.</p>
+                            <p className="text-xs text-gray-400">No shared free time in the next 15 days.</p>
                           ) : (
                             <ul className="space-y-1.5">
                               {screenSlots.map((slot) => (
@@ -1829,7 +1829,7 @@ export default function AmbassadorHubPage() {
                             </div>
                           ) : row.slotsPublished ? (
                             <p className="text-[11px] text-blue-700 font-medium mt-1">
-                              Slots were published — none open right now
+                              Calendar connected — open Book screen for times
                             </p>
                           ) : (
                             <p className="text-[11px] text-amber-700 font-medium mt-1">
@@ -1872,7 +1872,7 @@ export default function AmbassadorHubPage() {
                           {screenLoading ? (
                             <Loader2 className="animate-spin text-gray-300" size={18} />
                           ) : !screenSlots.length ? (
-                            <p className="text-xs text-gray-400">No open slots right now.</p>
+                            <p className="text-xs text-gray-400">No shared free time in the next 15 days.</p>
                           ) : (
                             <ul className="space-y-1.5">
                               {screenSlots.map((slot) => (
@@ -2091,11 +2091,11 @@ export default function AmbassadorHubPage() {
                     ? [
                         {
                           title: 'Review',
-                          body: 'Approve waitlist profiles or request changes. See published slot times, book a screen inline, or email them to connect calendar / publish slots.',
+                          body: 'Approve waitlist profiles or request changes. Book a screen inline from the candidate\'s live calendar, or email them to connect their calendar.',
                         },
                         {
                           title: 'Screens',
-                          body: 'Focus list for booking BYG screening calls on times the talent published. If calendar is not connected, use Ask to connect calendar instead of Ask to publish.',
+                          body: 'Focus list for booking BYG screening calls at times the talent\'s calendar shows free. If calendar is not connected, use Ask to connect calendar.',
                         },
                       ]
                     : []),
