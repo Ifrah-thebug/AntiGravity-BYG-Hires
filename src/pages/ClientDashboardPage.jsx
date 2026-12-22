@@ -7,6 +7,7 @@ import { useClientSchedulingTimezone } from '../hooks/useClientSchedulingTimezon
 import { formatIntroSlotSummary } from '../lib/clientSchedulingTimezone';
 import IntroBookingAiInterviewAction from '../components/IntroBookingAiInterviewAction';
 import AiInterviewClientStatus from '../components/AiInterviewClientStatus';
+import ClientInterviewsSection from '../components/ClientInterviewsSection';
 import { clientHireUrl } from '../lib/clientHireUrl';
 const API_BASE = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
 
@@ -262,6 +263,8 @@ export default function ClientDashboardPage() {
                 </div>
               </div>
             </div>
+
+            <ClientInterviewsSection timeZone={timeZone} />
 
             <div id="portfolio-requests" className="mb-8 scroll-mt-28">
               <div className="flex items-center justify-between gap-3 mb-4">

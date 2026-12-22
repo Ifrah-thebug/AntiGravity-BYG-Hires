@@ -54,11 +54,15 @@ function ExistingIntroPanel({
   clientTimeZone,
   activation,
   isLoggedInClient = false,
+  interviews = null,
 }) {
   const summary = formatIntroSlotSummary(booking.start, clientTimeZone);
   const hireHref = talentId
     ? `/client/workforce?hire=${encodeURIComponent(talentId)}&name=${encodeURIComponent(talentName || '')}`
     : '/client/workforce';
+  const round = Number(booking.round) || 1;
+  const maxRounds = Number(interviews?.maxRounds) || 3;
+  const label = `Interview ${round}`;
 
   return (
     <div className="py-10 sm:py-16 px-4 sm:px-8 text-center max-w-md mx-auto">
@@ -69,16 +73,19 @@ function ExistingIntroPanel({
         </p>
       )}
       <h4 className="font-black text-lg mb-2 text-gray-900">
-        {isRepeatVisit ? 'You already have an intro with this talent' : 'Intro call booked'}
+        {isRepeatVisit ? `${label} is scheduled` : `${label} booked`}
       </h4>
       <p className="text-sm text-gray-600 font-medium mb-3 leading-relaxed">
         {isRepeatVisit ? (
           <>
-            An intro with <span className="font-bold text-black">{talentName}</span> is already on
-            your calendar. You cannot book a second intro with the same talent.
+            {label} with <span className="font-bold text-black">{talentName}</span> is already on
+            your calendar.
           </>
         ) : (
-          <>Your intro with <span className="font-bold text-black">{talentName}</span> is confirmed.</>
+          <>{label} with <span className="font-bold text-black">{talentName}</span> is confirmed.</>
+        )}
+        {round < maxRounds && (
+          <> If you want another interview, you can book interview {round + 1} after this one.</>
         )}
       </p>
       <p className="text-sm font-bold text-gray-800">{summary.dayLine}</p>
@@ -146,6 +153,8 @@ export default function IntroSlotPicker({
   identityLocked = false,
   isLoggedInClient = false,
   bookingTitle = 'Intro Interview',
+  /** Called with (interviews, clientTimeZone) so the page can show the interview steps. */
+  onInterviewsChange,
   onBooked,
 }) {
   const { timeZone: clientTimeZone, timeZoneLabel } = useClientSchedulingTimezone();
@@ -154,6 +163,7 @@ export default function IntroSlotPicker({
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedSlotId, setSelectedSlotId] = useState('');
+  const [selectedDayKey, setSelectedDayKey] = useState('');
   const [booking, setBooking] = useState(false);
   const [existingIntro, setExistingIntro] = useState(null);
   const [syncNotice, setSyncNotice] = useState(null);
@@ -162,6 +172,15 @@ export default function IntroSlotPicker({
   const [guestName, setGuestName] = useState(guestNameProp);
   const [guestEmail, setGuestEmail] = useState(guestEmailProp);
   const [checkedEmail, setCheckedEmail] = useState('');
+  /** Interview steps for this client + talent ({ maxRounds, rounds, nextRound }) from the API. */
+  const [interviews, setInterviews] = useState(null);
+  /** No-slots reason from the API: MAX_ROUNDS_REACHED | ROUNDS_NOT_ENABLED. */
+  const [blockedNotice, setBlockedNotice] = useState(null);
+  const nextRound = Number(interviews?.nextRound) || 1;
+
+  useEffect(() => {
+    onInterviewsChange?.(interviews, clientTimeZone);
+  }, [interviews, clientTimeZone, onInterviewsChange]);
 
   const normalizedGuestEmail = useMemo(
     () => guestEmail.trim().toLowerCase(),
@@ -177,7 +196,7 @@ export default function IntroSlotPicker({
     [slots, selectedSlotId]
   );
 
-  /** Slots grouped by calendar day in the client's timezone (up to 3 per talent day). */
+  /** Slots grouped by calendar day in the client's timezone. */
   const slotsByDay = useMemo(() => {
     const keyFmt = new Intl.DateTimeFormat('en-CA', {
       timeZone: clientTimeZone,
@@ -194,6 +213,9 @@ export default function IntroSlotPicker({
     return [...map.entries()].map(([key, daySlots]) => ({ key, slots: daySlots }));
   }, [slots, clientTimeZone]);
 
+  /** One day is shown at a time; falls back to the first day with free times. */
+  const activeDay = slotsByDay.find((d) => d.key === selectedDayKey) || slotsByDay[0] || null;
+
   useEffect(() => {
     setGuestName(guestNameProp);
     setGuestEmail(guestEmailProp);
@@ -204,6 +226,8 @@ export default function IntroSlotPicker({
     if (!em || !em.includes('@')) {
       setCheckedEmail('');
       setExistingIntro(null);
+      setInterviews(null);
+      setBlockedNotice(null);
       setSyncNotice(null);
       setSlots([]);
       setSlotsLoading(false);
@@ -239,6 +263,13 @@ export default function IntroSlotPicker({
           throw new Error(messageFromApi(data, 'Could not load availability'));
         }
 
+        setInterviews(data.interviews || null);
+        setBlockedNotice(
+          data.code === 'MAX_ROUNDS_REACHED' || data.code === 'ROUNDS_NOT_ENABLED'
+            ? { code: data.code, message: data.message || '' }
+            : null
+        );
+
         if (data.existingBooking) {
           setExistingIntro(data.existingBooking);
           setSyncNotice(data.syncNotice || null);
@@ -269,6 +300,13 @@ export default function IntroSlotPicker({
     if (!talentId || !checkedEmail) return;
     loadSlots({ silent: false });
   }, [talentId, checkedEmail, loadSlots]);
+
+  function selectDay(dayKey) {
+    if (dayKey === activeDay?.key) return;
+    setSelectedDayKey(dayKey);
+    // Never leave a time selected on a day that is no longer visible.
+    setSelectedSlotId('');
+  }
 
   function selectSlot(slot) {
     if (!guestEmail.trim() || !guestEmail.includes('@')) {
@@ -310,6 +348,7 @@ export default function IntroSlotPicker({
 
       if (resp.status === 409 && data?.booking) {
         setExistingIntro(data.booking);
+        if (data.interviews) setInterviews(data.interviews);
         setJustBooked(null);
         setActivationInfo(data.activation || null);
         setError('');
@@ -320,7 +359,16 @@ export default function IntroSlotPicker({
         throw new Error(messageFromApi(data, 'Booking failed'));
       }
 
-      setJustBooked(data.booking);
+      const bookedRound = Number(data.booking?.round) || nextRound;
+      setInterviews((prev) => {
+        const base = prev || { maxRounds: 3, rounds: [] };
+        const rounds = [
+          ...(base.rounds || []).filter((r) => Number(r.round) !== bookedRound),
+          { ...data.booking, round: bookedRound, state: 'upcoming' },
+        ].sort((a, b) => a.round - b.round);
+        return { ...base, rounds, upcoming: rounds.find((r) => r.round === bookedRound), nextRound: null };
+      });
+      setJustBooked({ ...data.booking, round: bookedRound });
       setActivationInfo(data.activation || null);
       setExistingIntro(null);
       onBooked?.(data.booking);
@@ -343,6 +391,7 @@ export default function IntroSlotPicker({
         clientTimeZone={clientTimeZone}
         activation={activationInfo}
         isLoggedInClient={isLoggedInClient}
+        interviews={interviews}
       />
     );
   }
@@ -357,6 +406,7 @@ export default function IntroSlotPicker({
         clientTimeZone={clientTimeZone}
         activation={activationInfo}
         isLoggedInClient={isLoggedInClient}
+        interviews={interviews}
       />
     );
   }
@@ -396,6 +446,8 @@ export default function IntroSlotPicker({
             <Loader2 size={16} className="animate-spin" />
             Booking…
           </>
+        ) : nextRound > 1 ? (
+          `Confirm interview ${nextRound}`
         ) : (
           'Confirm intro call'
         )}
@@ -468,11 +520,50 @@ export default function IntroSlotPicker({
                 setActivationInfo(null);
                 setSlots([]);
                 setSyncNotice(null);
+                setInterviews(null);
+                setBlockedNotice(null);
               }}
               className="w-full px-4 py-3 border border-gray-200 rounded-xl text-base sm:text-sm font-bold"
               placeholder="you@company.com"
             />
           </div>
+        </div>
+      )}
+
+      {isLoggedInClient && checkedEmail && !slotsLoading && !blockedNotice && nextRound > 1 && (
+        <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-4 mb-6" role="status">
+          <p className="flex items-center gap-2 font-black text-sm text-green-900">
+            <CheckCircle2 size={18} className="text-green-600 shrink-0" />
+            Interview {nextRound - 1} completed
+          </p>
+          <p className="text-xs text-green-900 font-medium mt-1.5 leading-relaxed">
+            Would you like {nextRound === 2 ? 'a second' : 'a third'} interview with{' '}
+            {talentName || 'this talent'}? Pick a time below. If you have already decided, you can hire now.
+          </p>
+          <a
+            href={`/client/workforce?hire=${encodeURIComponent(talentId)}&name=${encodeURIComponent(talentName || '')}`}
+            className="inline-flex items-center justify-center mt-3 rounded-lg bg-black text-white px-4 py-2.5 text-[11px] font-black uppercase tracking-widest hover:bg-red transition-colors"
+          >
+            Hire {talentName || 'this talent'}
+          </a>
+        </div>
+      )}
+
+      {checkedEmail && !slotsLoading && blockedNotice && (
+        <div className="py-8 text-center mb-4" role="status">
+          <CheckCircle2 size={28} className="text-green-500 mx-auto mb-2" />
+          <p className="font-black text-sm text-gray-900">
+            {blockedNotice.code === 'MAX_ROUNDS_REACHED' ? 'All interviews completed' : 'Next interview unavailable'}
+          </p>
+          <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">{blockedNotice.message}</p>
+          {isLoggedInClient && blockedNotice.code === 'MAX_ROUNDS_REACHED' && (
+            <a
+              href={`/client/workforce?hire=${encodeURIComponent(talentId)}&name=${encodeURIComponent(talentName || '')}`}
+              className="inline-flex items-center justify-center mt-5 rounded-xl bg-black text-white px-5 py-3 text-xs font-black uppercase tracking-widest hover:bg-red transition-colors"
+            >
+              Hire {talentName || 'this talent'}
+            </a>
+          )}
         </div>
       )}
 
@@ -512,7 +603,7 @@ export default function IntroSlotPicker({
         <p className="text-xs text-red-600 font-medium mb-4">{error}</p>
       )}
 
-      {checkedEmail && !slotsLoading && !slots.length && !error && (
+      {checkedEmail && !slotsLoading && !slots.length && !error && !blockedNotice && (
         <div className="py-8 text-center mb-4">
           <Calendar size={28} className="text-gray-300 mx-auto mb-2" />
           <p className="font-black text-sm text-gray-900">No intro times available</p>
@@ -523,38 +614,67 @@ export default function IntroSlotPicker({
         </div>
       )}
 
-      {checkedEmail && !slotsLoading && slots.length > 0 && (
-        <div className="space-y-3 mb-4 sm:mb-6">
-          {slotsByDay.map((day) => (
-            <div key={day.key} className="rounded-xl sm:rounded-2xl border border-gray-100 bg-gray-50/70 p-3 sm:p-4">
-              <p className="text-xs font-black text-gray-900 mb-2.5">
-                {formatIntroWeekday(day.slots[0].start, clientTimeZone)}
-                <span className="text-gray-500 font-medium">
-                  {' · '}
-                  {formatIntroDate(day.slots[0].start, clientTimeZone)}
-                </span>
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {day.slots.map((slot) => {
-                  const active = selectedSlotId === slot.id;
-                  return (
-                    <button
-                      key={slot.id}
-                      type="button"
-                      onClick={() => selectSlot(slot)}
-                      className={`min-h-[44px] rounded-xl border-2 px-3 py-2 text-sm font-bold transition-all ${
-                        active
-                          ? 'border-red bg-red/5 text-red shadow-md'
-                          : 'border-gray-100 bg-white text-gray-800 hover:border-gray-300'
-                      }`}
-                    >
-                      {formatIntroTime(slot.start, clientTimeZone)}
-                    </button>
-                  );
-                })}
-              </div>
+      {checkedEmail && !slotsLoading && activeDay && (
+        <div className="space-y-4 mb-4 sm:mb-6">
+          <div>
+            <p className="text-xs font-black text-gray-900 mb-2.5">Choose a day</p>
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-2" role="group" aria-label="Choose a day">
+              {slotsByDay.map((day) => {
+                const active = day.key === activeDay.key;
+                const start = day.slots[0].start;
+                return (
+                  <button
+                    key={day.key}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${formatIntroWeekday(start, clientTimeZone)}, ${formatIntroDate(start, clientTimeZone)}`}
+                    onClick={() => selectDay(day.key)}
+                    className={`min-h-[52px] rounded-xl border-2 px-1 py-2 text-center transition-colors ${
+                      active
+                        ? 'border-black bg-black text-white'
+                        : 'border-gray-100 bg-white text-gray-800 hover:border-gray-300'
+                    }`}
+                  >
+                    <span className={`block text-[11px] font-semibold ${active ? 'text-white/70' : 'text-gray-500'}`}>
+                      {formatIntroWeekday(start, clientTimeZone).slice(0, 3)}
+                    </span>
+                    <span className="block text-sm font-black whitespace-nowrap">
+                      {formatIntroDate(start, clientTimeZone).split(',')[0]}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          ))}
+          </div>
+          <div className="rounded-xl sm:rounded-2xl border border-gray-100 bg-gray-50/70 p-3 sm:p-4">
+            <p className="text-xs font-black text-gray-900 mb-2.5">
+              {formatIntroWeekday(activeDay.slots[0].start, clientTimeZone)}
+              <span className="text-gray-500 font-medium">
+                {' · '}
+                {formatIntroDate(activeDay.slots[0].start, clientTimeZone)}
+              </span>
+            </p>
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {activeDay.slots.map((slot) => {
+                const active = selectedSlotId === slot.id;
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => selectSlot(slot)}
+                    className={`min-h-[44px] rounded-xl border-2 px-1 sm:px-3 py-2 text-sm font-bold transition-all ${
+                      active
+                        ? 'border-red bg-red/5 text-red shadow-md'
+                        : 'border-gray-100 bg-white text-gray-800 hover:border-gray-300'
+                    }`}
+                  >
+                    {formatIntroTime(slot.start, clientTimeZone)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <p className="text-[10px] text-gray-400 uppercase tracking-wide">
             30 min · {bookingTitle}
           </p>

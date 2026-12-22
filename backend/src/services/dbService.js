@@ -658,9 +658,23 @@ module.exports = {
       meetingUrl: record.meetingUrl,
       meeting_url: record.meetingUrl,
       status: record.status || 'confirmed',
+      round: Number(record.round) || 1,
     };
     db.introBookings.push(row);
     writeDB(db);
     return row;
+  },
+
+  async listIntroBookingsByClientTalent(talentId, clientEmail, statuses = []) {
+    const db = readDB();
+    const wanted = new Set(statuses.map((s) => String(s).toLowerCase()));
+    return db.introBookings
+      .filter((b) => {
+        if (b.talentId !== talentId) return false;
+        const em = (b.clientEmail || b.client_email || b.guestEmail || b.guest_email || '').toLowerCase();
+        if (em !== clientEmail) return false;
+        return !wanted.size || wanted.has(String(b.status || '').toLowerCase());
+      })
+      .sort((a, b) => new Date(a.start_at || a.start) - new Date(b.start_at || b.start));
   },
 };

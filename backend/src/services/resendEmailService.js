@@ -888,8 +888,182 @@ async function sendHrScreenBookedEmail({ to, name, ambassadorName, whenLabel, me
   });
 }
 
+function escapeEmailText(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** "Wednesday, December 23, 2026" and "3:00 PM (Pakistan Standard Time)" in the given zone. */
+function formatInterviewDateTime(iso, timeZone) {
+  const d = new Date(iso);
+  const fmt = (tz) => ({
+    date: d.toLocaleDateString('en-US', {
+      timeZone: tz,
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    }),
+    time: d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }),
+    zone:
+      new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'long' })
+        .formatToParts(d)
+        .find((p) => p.type === 'timeZoneName')?.value || tz,
+  });
+  let parts;
+  try {
+    parts = fmt(String(timeZone || '').trim() || 'Asia/Karachi');
+  } catch {
+    parts = fmt('UTC');
+  }
+  return { dateLabel: parts.date, timeLabel: `${parts.time} (${parts.zone})` };
+}
+
+/** HR's template subject: "Interview Reminder: Acme" / "Interview Confirmed: Acme". */
+function buildInterviewSubject(prefix, otherParty) {
+  return `${prefix}: ${String(otherParty || '').replace(/\s+/g, ' ').trim()}`;
+}
+
+/**
+ * Talent interview email (HR's template). Used for the reminders (24h, 12h, 6h, 1h, 15 min before)
+ * and, with confirmed=true, for the booking confirmation: only the opening line differs.
+ * includeReschedule: offer "reply to reschedule" (not in the last two reminders).
+ */
+function buildInterviewReminderEmailHtml({
+  talentName,
+  companyName,
+  dateLabel,
+  timeLabel,
+  meetingUrl,
+  includeReschedule,
+  portalUrl,
+  confirmed = false,
+}) {
+  const greeting = talentName ? `Hi ${escapeEmailText(talentName)},` : 'Hi,';
+  const company = escapeEmailText(companyName);
+  const p = 'margin: 0 0 12px;';
+  const meetingLine = meetingUrl
+    ? `<a href="${escapeEmailText(meetingUrl)}" target="_blank" rel="noopener noreferrer" style="color: #ff3d3d; font-weight: 700;">${escapeEmailText(meetingUrl)}</a>`
+    : 'See the calendar invite in your inbox';
+  return `
+<!DOCTYPE html>
+<html>
+<body style="font-family: Montserrat, Arial, sans-serif; line-height: 1.6; color: #111; max-width: 560px; margin: 0 auto; padding: 24px;">
+  ${buildEmailLogoHtml()}
+  <p style="${p}">${greeting}</p>
+  <p style="${p}">${
+    confirmed
+      ? `Your interview with <strong>${company}</strong> is confirmed.`
+      : `This is a friendly reminder about your upcoming interview with <strong>${company}</strong>.`
+  }</p>
+  <p style="margin: 0 0 4px;"><strong>Date:</strong> ${escapeEmailText(dateLabel)}</p>
+  <p style="margin: 0 0 4px;"><strong>Time:</strong> ${escapeEmailText(timeLabel)}</p>
+  <p style="margin: 0 0 16px;"><strong>Meeting Link:</strong> ${meetingLine}</p>
+  <p style="${p}">A few quick tips to help everything run smoothly:</p>
+  <p style="${p}">Please test your internet connection, audio, and video ahead of time, and make sure you are logged into the meeting platform a few minutes early to avoid any delays.</p>
+  <p style="${p}">Please log in to your BYG Hires portal ahead of time to review your interview details and come prepared.</p>
+  <p style="margin: 20px 0;">${buildEmailLinkButton(portalUrl, 'Open your portal')}</p>
+  ${
+    includeReschedule
+      ? `<p style="${p}">If you feel you need more time to prepare, you are welcome to reschedule your interview to another day. Just reply to this email and let us know.</p>`
+      : ''
+  }
+  <p style="margin: 0 0 16px;">We look forward to speaking with you.</p>
+  <p style="margin: 0;">Best regards,<br/>HR BYG Hires</p>
+</body>
+</html>`.trim();
+}
+
+async function sendInterviewReminderEmail({
+  to,
+  talentName,
+  companyName,
+  startIso,
+  timeZone,
+  meetingUrl,
+  startsInLabel,
+  includeReschedule,
+}) {
+  const { dateLabel, timeLabel } = formatInterviewDateTime(startIso, timeZone);
+  const subject = buildInterviewSubject('Interview Reminder', companyName);
+  const html = buildInterviewReminderEmailHtml({
+    talentName,
+    companyName,
+    dateLabel,
+    timeLabel,
+    meetingUrl,
+    includeReschedule,
+    portalUrl: `${getAppPublicUrl()}/portal`,
+  });
+  return sendTransactionalEmail({ to, subject, html, logLabel: `Interview reminder (${startsInLabel || 'soon'})` });
+}
+
+/** Client's interview confirmation (the talent gets HR's template, see above). */
+function buildInterviewBookedEmailHtml({ name, otherParty, round, dateLabel, timeLabel, meetingUrl, dashboardUrl }) {
+  const p = 'margin: 0 0 12px;';
+  const url = escapeEmailText(meetingUrl);
+  const meetingLine = meetingUrl
+    ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color: #ff3d3d; font-weight: 700;">${url}</a>`
+    : 'See the calendar invite in your inbox';
+  return `
+<!DOCTYPE html>
+<html>
+<body style="font-family: Montserrat, Arial, sans-serif; line-height: 1.6; color: #111; max-width: 560px; margin: 0 auto; padding: 24px;">
+  ${buildEmailLogoHtml()}
+  <p style="${p}">${name ? `Hi ${escapeEmailText(name)},` : 'Hi,'}</p>
+  <p style="${p}">Interview ${round} with <strong>${escapeEmailText(otherParty)}</strong> is confirmed.</p>
+  <p style="margin: 0 0 4px;"><strong>Date:</strong> ${escapeEmailText(dateLabel)}</p>
+  <p style="margin: 0 0 4px;"><strong>Time:</strong> ${escapeEmailText(timeLabel)}</p>
+  <p style="margin: 0 0 16px;"><strong>Meeting Link:</strong> ${meetingLine}</p>
+  <p style="margin: 20px 0;">${buildEmailLinkButton(dashboardUrl, 'Open your dashboard')}</p>
+  <p style="${p}">Need to change the time? Just reply to this email and let us know.</p>
+  <p style="margin: 0;">Best Regards,<br/>HR BYG Hires</p>
+</body>
+</html>`.trim();
+}
+
+/** Sent as soon as a time is booked. audience: 'client' | 'talent'. */
+async function sendInterviewBookedEmail({ to, audience, name, otherParty, round, startIso, timeZone, meetingUrl }) {
+  const n = Number(round) || 1;
+  const isTalent = audience === 'talent';
+  const when = formatInterviewDateTime(startIso, timeZone);
+  const html = isTalent
+    ? buildInterviewReminderEmailHtml({
+        talentName: name,
+        companyName: otherParty,
+        ...when,
+        meetingUrl,
+        includeReschedule: true,
+        portalUrl: `${getAppPublicUrl()}/portal`,
+        confirmed: true,
+      })
+    : buildInterviewBookedEmailHtml({
+        name,
+        otherParty,
+        round: n,
+        ...when,
+        meetingUrl,
+        dashboardUrl: `${getAppPublicUrl()}/client`,
+      });
+  return sendTransactionalEmail({
+    to,
+    subject: buildInterviewSubject('Interview Confirmed', otherParty),
+    html,
+    logLabel: `Interview booked (${isTalent ? 'talent' : 'client'})`,
+  });
+}
+
 module.exports = {
   sendTransactionalEmail,
+  sendInterviewBookedEmail,
+  buildInterviewBookedEmailHtml,
+  sendInterviewReminderEmail,
+  buildInterviewReminderEmailHtml,
+  formatInterviewDateTime,
+  buildInterviewSubject,
   buildEmailLogoHtml,
   buildEmailLinkButton,
   sendClientActivationEmail,

@@ -3,6 +3,7 @@ const introSlots = require('../services/introSlotsService');
 const introCalSync = require('../services/introCalSync');
 const clientActivation = require('../services/clientActivationService');
 const calSchedule = require('../services/calScheduleHelpers');
+const emailService = require('../services/resendEmailService');
 
 const router = express.Router();
 
@@ -13,6 +14,47 @@ function resolveClientDisplayTimezone(raw) {
 
 function resolveTalentTimezone(raw) {
   return calSchedule.resolveIanaTimezone(raw, introSlots.DISPLAY_TZ);
+}
+
+/** Email the client and the talent. A mail failure never fails the booking. */
+async function sendBookedEmails({ ctx, clientEmail, clientName, company, clientTimeZone, round, startIso, meetingUrl }) {
+  const talentTz = await introSlots.getTalentSchedulingTimezone(ctx.talentKey).catch(() => introSlots.DISPLAY_TZ);
+  const shared = { round, startIso, meetingUrl };
+  const mails = [
+    {
+      ...shared,
+      audience: 'client',
+      to: clientEmail,
+      name: clientName,
+      otherParty: ctx.name || 'your talent match',
+      timeZone: clientTimeZone || introSlots.DISPLAY_TZ,
+    },
+    {
+      ...shared,
+      audience: 'talent',
+      to: String(ctx.email || '').trim(),
+      name: ctx.name,
+      otherParty: company || clientName,
+      timeZone: talentTz,
+    },
+  ];
+  const result = {};
+  await Promise.all(
+    mails.map(async (mail) => {
+      if (!mail.to) {
+        result[mail.audience] = 'no_email';
+        return;
+      }
+      try {
+        await emailService.sendInterviewBookedEmail(mail);
+        result[mail.audience] = 'sent';
+      } catch (err) {
+        result[mail.audience] = 'failed';
+        console.warn(`[intro/book] ${mail.audience} confirmation email failed:`, err?.message || err);
+      }
+    })
+  );
+  return result;
 }
 
 function friendlyPublishSlotsError(err) {
@@ -580,6 +622,7 @@ router.get('/client-slots/:talentId', async (req, res) => {
     }
 
     let syncNotice = null;
+    let interviews = null;
     try {
       await introSlots.reconcileBookedSlotsForTalent(ctx.talentKey);
     } catch (reconcileErr) {
@@ -601,17 +644,43 @@ router.get('/client-slots/:talentId', async (req, res) => {
         console.warn('intro client-slots cal sync:', syncErr?.message || syncErr);
       }
 
-      const existing = await introSlots.getActiveBookingRowForPair(ctx.talentKey, clientEmail);
-      if (existing) {
-        const formatted = introSlots.formatBookingForClient(existing);
+      interviews = await introSlots.getInterviewProgress(ctx.talentKey, clientEmail);
+
+      if (interviews.upcoming) {
         return res.json({
           success: true,
           slots: [],
-          existingBooking: formatted,
+          existingBooking: interviews.upcoming,
+          interviews,
           syncNotice: syncNotice?.type === 'rescheduled' ? syncNotice : null,
-          message:
-            'You already have an upcoming intro scheduled with this talent. See the time below.',
+          message: `Interview ${interviews.upcoming.round} with this talent is already scheduled. See the time below.`,
           code: 'CLIENT_TALENT_ALREADY_BOOKED',
+          timezone: introSlots.DISPLAY_TZ,
+          displayTimezone,
+        });
+      }
+
+      if (!interviews.nextRound) {
+        return res.json({
+          success: true,
+          slots: [],
+          existingBooking: null,
+          interviews,
+          code: 'MAX_ROUNDS_REACHED',
+          message: `You have completed all ${interviews.maxRounds} interviews with this talent.`,
+          timezone: introSlots.DISPLAY_TZ,
+          displayTimezone,
+        });
+      }
+
+      if (interviews.nextRound > 1 && !(await introSlots.interviewRoundsEnabled())) {
+        return res.json({
+          success: true,
+          slots: [],
+          existingBooking: null,
+          interviews,
+          code: 'ROUNDS_NOT_ENABLED',
+          message: 'Follow-up interviews are not enabled yet. Please contact support.',
           timezone: introSlots.DISPLAY_TZ,
           displayTimezone,
         });
@@ -631,6 +700,7 @@ router.get('/client-slots/:talentId', async (req, res) => {
       success: true,
       slots,
       existingBooking: null,
+      interviews,
       syncNotice,
       timezone: talentTimeZone,
       talentTimezone: talentTimeZone,
@@ -669,9 +739,11 @@ router.post('/book', async (req, res) => {
       console.warn('intro book cal sync:', syncErr?.message || syncErr);
     }
 
-    const existingPair = await introSlots.getActiveBookingForPair(ctx.talentKey, clientEmail);
+    const progress = await introSlots.getInterviewProgress(ctx.talentKey, clientEmail);
+    const existingPair = progress.upcoming
+      ? await introSlots.getActiveBookingForPair(ctx.talentKey, clientEmail)
+      : null;
     if (existingPair) {
-      const formatted = introSlots.formatBookingForClient(existingPair);
       let activation = { sent: false, reason: 'duplicate_booking' };
       const existingClientId = existingPair.client_id || existingPair.clientId;
       if (existingClientId) {
@@ -688,11 +760,26 @@ router.post('/book', async (req, res) => {
         }
       }
       return res.status(409).json({
-        error:
-          'You already have an intro scheduled with this talent. You cannot book a second intro with the same person.',
+        error: `Interview ${progress.upcoming.round} with this talent is already scheduled. You can book the next interview after it has taken place.`,
         code: 'CLIENT_TALENT_ALREADY_BOOKED',
-        booking: formatted,
+        booking: progress.upcoming,
+        interviews: progress,
         activation,
+      });
+    }
+
+    if (!progress.nextRound) {
+      return res.status(409).json({
+        error: `You have already held ${progress.maxRounds} interviews with this talent.`,
+        code: 'MAX_ROUNDS_REACHED',
+        interviews: progress,
+      });
+    }
+    const round = progress.nextRound;
+    if (round > 1 && !(await introSlots.interviewRoundsEnabled())) {
+      return res.status(503).json({
+        error: 'Follow-up interviews are not enabled yet. Please contact support.',
+        code: 'ROUNDS_NOT_ENABLED',
       });
     }
 
@@ -709,6 +796,7 @@ router.post('/book', async (req, res) => {
         startIso,
         attendeeName: String(name).trim(),
         attendeeEmail: clientEmail,
+        title: introSlots.interviewTitle(round),
       });
     } catch (bookErr) {
       if (bookErr?.code && bookErr?.status) {
@@ -737,11 +825,12 @@ router.post('/book', async (req, res) => {
       clientName: String(name).trim(),
       company: company || null,
       calUid: calSaved.uid,
-      title: calSaved.title,
+      title: introSlots.interviewTitle(round),
       start: calSaved.start || bookedStart,
       end: calSaved.end,
       meetingUrl: calSaved.meetingUrl,
       status: 'confirmed',
+      round,
     });
 
     let activation = { sent: false, reason: 'skipped' };
@@ -759,11 +848,23 @@ router.post('/book', async (req, res) => {
       }
     }
 
+    const confirmationEmails = await sendBookedEmails({
+      ctx,
+      clientEmail,
+      clientName: String(name).trim(),
+      company: String(company || '').trim(),
+      clientTimeZone: resolveClientDisplayTimezone(req.body?.clientTimeZone),
+      round,
+      startIso: calSaved.start || bookedStart,
+      meetingUrl: calSaved.meetingUrl || null,
+    });
+
     return res.status(201).json({
       success: true,
       booking: {
         uid: calSaved.uid,
-        title: calSaved.title,
+        round,
+        title: introSlots.interviewTitle(round),
         start: calSaved.start || bookedStart,
         end: calSaved.end,
         meetingUrl: calSaved.meetingUrl,
@@ -772,6 +873,7 @@ router.post('/book', async (req, res) => {
       },
       recordId: dbRow?.id,
       activation,
+      confirmationEmails,
     });
   } catch (err) {
     console.error('intro book:', err?.message || err);

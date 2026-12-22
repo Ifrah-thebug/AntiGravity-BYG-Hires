@@ -363,9 +363,13 @@ const TalentDirectoryPage = () => {
   const activeFilterCount =
     filters.availability.length + filters.roleType.length + (filters.maxFee < 2000 ? 1 : 0);
 
+  // While searching or filtering, show only matching results: the featured strip ignores the
+  // search/filters and would push the real matches below it.
+  const isNarrowing = Boolean(search.trim()) || activeFilterCount > 0;
+
   const featuredTalents = useMemo(
-    () => pickFeaturedTalents(talents, { department: activedept }),
-    [talents, activedept]
+    () => (isNarrowing ? [] : pickFeaturedTalents(talents, { department: activedept })),
+    [talents, activedept, isNarrowing]
   );
 
   const featuredIdSet = useMemo(

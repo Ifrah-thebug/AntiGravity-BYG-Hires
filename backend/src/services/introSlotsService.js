@@ -18,6 +18,58 @@ const SLOT_DURATION_MS = 30 * 60 * 1000;
 const INTRO_MAX_PER_DAY = Math.min(12, Math.max(1, parseInt(process.env.INTRO_MAX_PER_DAY, 10) || 4));
 /** How many times per day clients are offered for a talent. */
 const INTRO_SLOTS_PER_DAY = Math.min(12, Math.max(1, parseInt(process.env.INTRO_SLOTS_PER_DAY, 10) || 3));
+/** Interviews a client can hold with one talent (client chooses to stop after 1, 2 or 3). */
+const MAX_INTERVIEW_ROUNDS = 3;
+
+/** Columns added by supabase/intro_interview_rounds.sql — dropped from writes until it is run. */
+const OPTIONAL_BOOKING_COLUMNS = ['round', 'reminder_stage', 'reminder_sent_at'];
+
+function isMissingOptionalColumnError(error) {
+  const msg = String(error?.message || '');
+  return OPTIONAL_BOOKING_COLUMNS.some((col) => msg.includes(`'${col}'`) || msg.includes(`"${col}"`))
+    && /column/i.test(msg);
+}
+
+function withoutOptionalColumns(payload) {
+  const next = { ...payload };
+  for (const col of OPTIONAL_BOOKING_COLUMNS) delete next[col];
+  return next;
+}
+
+/** Update intro_bookings, retrying without the optional columns if the migration has not run. */
+async function updateBookingRow(id, updates) {
+  let result = await supabaseAdmin.from('intro_bookings').update(updates).eq('id', id).select().maybeSingle();
+  if (result.error && isMissingOptionalColumnError(result.error)) {
+    result = await supabaseAdmin
+      .from('intro_bookings')
+      .update(withoutOptionalColumns(updates))
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+  }
+  return result;
+}
+
+let roundsEnabledCache = false;
+
+/** True once supabase/intro_interview_rounds.sql has been run (round column exists). */
+async function interviewRoundsEnabled() {
+  if (roundsEnabledCache) return true;
+  if (!supabaseAdmin) return true; // local JSON store has no schema
+  const { error } = await supabaseAdmin.from('intro_bookings').select('round').limit(1);
+  if (!error) roundsEnabledCache = true;
+  return roundsEnabledCache;
+}
+
+function interviewTitle(round, baseTitle) {
+  const base = String(baseTitle || process.env.CAL_BOOKING_TITLE || 'Intro Interview').trim();
+  const n = Number(round) || 1;
+  return `${base} · Round ${n}`;
+}
+
+function isScreeningRow(row) {
+  return /screen/i.test(String(row?.title || ''));
+}
 
 function introError(message, code, status = 409) {
   const err = new Error(message);
@@ -295,6 +347,122 @@ async function getActiveBookingForPair(talentKey, clientEmail) {
   return getActiveBookingRowForPair(talentKey, clientEmail);
 }
 
+/** Every active (not cancelled) interview for this client + talent, past and upcoming, oldest first. */
+async function listActiveBookingRowsForPair(talentKey, clientEmail) {
+  const email = normalizeEmail(clientEmail);
+  if (!email) return [];
+
+  if (supabaseAdmin) {
+    const { data, error } = await supabaseAdmin
+      .from('intro_bookings')
+      .select('*')
+      .eq('talent_id', talentKey)
+      .or(`client_email.eq.${email},guest_email.eq.${email}`)
+      .in('status', Array.from(ACTIVE_BOOKING_STATUSES))
+      .order('start_at', { ascending: true });
+    if (error) throw error;
+    return (data || []).filter((row) => !isScreeningRow(row));
+  }
+
+  return db.listIntroBookingsByClientTalent
+    ? db.listIntroBookingsByClientTalent(talentKey, email, Array.from(ACTIVE_BOOKING_STATUSES))
+    : [];
+}
+
+/**
+ * Interview steps for a client + talent: which rounds are done, which is upcoming, and which
+ * (if any) the client can book next. Rounds unlock one at a time: the next round can be booked
+ * once the previous interview's time has passed. Cancelled interviews free their round.
+ */
+async function getInterviewProgress(talentKey, clientEmail) {
+  return progressFromRows(await listActiveBookingRowsForPair(talentKey, clientEmail));
+}
+
+/** Interview steps from one client + talent's active rows, oldest first. */
+function progressFromRows(rows) {
+  const now = Date.now();
+  const usedRounds = new Set();
+
+  const rounds = rows.slice(0, MAX_INTERVIEW_ROUNDS).map((row, index) => {
+    let round = Number(row.round) || index + 1;
+    // Rows booked before the rounds migration all read round 1 — number them by date instead.
+    if (usedRounds.has(round)) round = index + 1;
+    usedRounds.add(round);
+    const start = row.start_at || row.start;
+    return {
+      ...formatBookingForClient(row),
+      round,
+      state: new Date(start).getTime() > now ? 'upcoming' : 'completed',
+    };
+  });
+
+  const upcoming = rounds.find((r) => r.state === 'upcoming') || null;
+  let nextRound = null;
+  if (!upcoming && rounds.length < MAX_INTERVIEW_ROUNDS) {
+    for (let n = 1; n <= MAX_INTERVIEW_ROUNDS; n += 1) {
+      if (!usedRounds.has(n)) {
+        nextRound = n;
+        break;
+      }
+    }
+  }
+
+  return {
+    maxRounds: MAX_INTERVIEW_ROUNDS,
+    rounds,
+    upcoming,
+    completedCount: rounds.filter((r) => r.state === 'completed').length,
+    nextRound,
+  };
+}
+
+/**
+ * Interview steps for every talent this client has interviewed or booked (cancelled ones excluded).
+ * Talents with an upcoming interview come first (soonest first), then the most recently interviewed.
+ */
+async function listInterviewProgressForClient(clientEmail) {
+  const email = normalizeEmail(clientEmail);
+  if (!email || !supabaseAdmin) return [];
+
+  const { data, error } = await supabaseAdmin
+    .from('intro_bookings')
+    .select('*')
+    .or(`client_email.eq.${email},guest_email.eq.${email}`)
+    .in('status', Array.from(ACTIVE_BOOKING_STATUSES))
+    .order('start_at', { ascending: true });
+  throwIfSupabaseError(error, 'list client interviews');
+
+  const byTalent = new Map();
+  for (const row of data || []) {
+    if (!row.talent_id || isScreeningRow(row)) continue;
+    if (!byTalent.has(row.talent_id)) byTalent.set(row.talent_id, []);
+    byTalent.get(row.talent_id).push(row);
+  }
+  if (!byTalent.size) return [];
+
+  const { data: profiles, error: profileErr } = await supabaseAdmin
+    .from('profiles')
+    .select('id, name')
+    .in('id', [...byTalent.keys()]);
+  throwIfSupabaseError(profileErr, 'list interviewed talents');
+  const names = new Map((profiles || []).map((p) => [p.id, p.name]));
+
+  const time = (r) => new Date(r.start).getTime();
+  return [...byTalent.entries()]
+    .map(([talentId, rows]) => ({
+      talentId,
+      talentName: names.get(talentId) || null,
+      interviews: progressFromRows(rows),
+    }))
+    .sort((a, b) => {
+      const ua = a.interviews.upcoming;
+      const ub = b.interviews.upcoming;
+      if (ua && ub) return time(ua) - time(ub);
+      if (ua || ub) return ua ? -1 : 1;
+      return time(b.interviews.rounds.at(-1)) - time(a.interviews.rounds.at(-1));
+    });
+}
+
 /** Most recent intro_bookings row for this client + talent (any status). */
 async function getLatestBookingRowForPair(talentKey, clientEmail) {
   const email = normalizeEmail(clientEmail);
@@ -466,17 +634,20 @@ async function updateBookingAndSlotFromCal(row, cal) {
   const dayKey = dateKeyInTimezone(startIso);
 
   if (supabaseAdmin) {
-    const { error: bookingErr } = await supabaseAdmin
-      .from('intro_bookings')
-      .update({
-        cal_uid: cal.uid || row.cal_uid,
-        title: cal.title,
-        start_at: startIso,
-        end_at: endIso,
-        meeting_url: cal.meetingUrl || null,
-        status: 'confirmed',
-      })
-      .eq('id', row.id);
+    const prevStart = row.start_at || row.start;
+    const moved = !prevStart || normalizeInstant(prevStart) !== startIso;
+    const updates = {
+      cal_uid: cal.uid || row.cal_uid,
+      // Keep our own title ("… · Round N"); Cal may report its event-type name instead.
+      title: row.title || cal.title,
+      start_at: startIso,
+      end_at: endIso,
+      meeting_url: cal.meetingUrl || null,
+      status: 'confirmed',
+    };
+    // New time → talent gets the reminder ladder again.
+    if (moved) Object.assign(updates, { reminder_stage: 0, reminder_sent_at: null });
+    const { error: bookingErr } = await updateBookingRow(row.id, updates);
     throwIfSupabaseError(bookingErr, 'update intro_bookings from Cal');
 
     const slotId = row.slot_id || row.slotId;
@@ -1043,8 +1214,10 @@ async function saveBookingRecord({
   end,
   meetingUrl,
   status,
+  round,
 }) {
   const payload = {
+    round: Number(round) || 1,
     talent_id: talentKey,
     slot_id: slotId,
     client_id: clientId || null,
@@ -1061,16 +1234,31 @@ async function saveBookingRecord({
   };
 
   if (supabaseAdmin) {
-    const { data, error } = await supabaseAdmin
+    let { data, error } = await supabaseAdmin
       .from('intro_bookings')
       .insert(payload)
       .select()
       .single();
+    if (error && isMissingOptionalColumnError(error)) {
+      if (payload.round > 1) {
+        throw introError(
+          'Second and third interviews are not enabled yet. Please contact support.',
+          'ROUNDS_NOT_ENABLED',
+          503
+        );
+      }
+      ({ data, error } = await supabaseAdmin
+        .from('intro_bookings')
+        .insert(withoutOptionalColumns(payload))
+        .select()
+        .single());
+    }
     if (error) throw error;
     return data;
   }
 
   return db.saveIntroBookingV2({
+    round: payload.round,
     talentId: talentKey,
     slotId,
     clientId: payload.client_id,
@@ -1155,14 +1343,11 @@ async function moveBookingToTime(row, { uid, start, end, meetingUrl, title, time
   };
   if (meetingUrl !== undefined) updates.meeting_url = meetingUrl || row.meeting_url || null;
   if (title) updates.title = title;
+  // New time → talent gets the reminder ladder again.
+  if (oldStart !== startIso) Object.assign(updates, { reminder_stage: 0, reminder_sent_at: null });
 
   if (supabaseAdmin) {
-    const { data, error } = await supabaseAdmin
-      .from('intro_bookings')
-      .update(updates)
-      .eq('id', row.id)
-      .select()
-      .maybeSingle();
+    const { data, error } = await updateBookingRow(row.id, updates);
     throwIfSupabaseError(error, 'move intro_bookings');
     return data;
   }
@@ -1182,6 +1367,7 @@ function formatBookingForClient(row) {
   if (!row) return null;
   return {
     uid: row.cal_uid || row.calUid,
+    round: Number(row.round) || 1,
     title: row.title,
     start: row.start_at || row.start,
     end: row.end_at || row.end,
@@ -1208,7 +1394,14 @@ module.exports = {
   // replaceOpenPublishedSlots, // legacy: talents no longer publish slots
   getActiveBookingForPair,
   getActiveBookingRowForPair,
+  listActiveBookingRowsForPair,
+  getInterviewProgress,
+  MAX_INTERVIEW_ROUNDS,
+  interviewRoundsEnabled,
+  interviewTitle,
+  isScreeningRow,
   getLatestBookingRowForPair,
+  listInterviewProgressForClient,
   cancelledIntroNotice,
   getBookingById,
   listActiveBookingRowsForTalent,

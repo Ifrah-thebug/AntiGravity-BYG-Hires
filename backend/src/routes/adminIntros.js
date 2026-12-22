@@ -38,6 +38,7 @@ function mapRow(row, talentById) {
     id: row.id,
     kind: callKind(row),
     title: row.title || 'Intro call',
+    round: Number(row.round) || 1,
     talentId: row.talent_id,
     talentName: talent?.name || null,
     talentJobTitle: talent?.job_title || null,

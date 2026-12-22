@@ -1,5 +1,5 @@
 // src/pages/RequestIntroPage.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -11,6 +11,7 @@ import { resolveRequestIntroTalent } from '../lib/requestIntroTalent';
 import { useAuth } from '../context/AuthContext';
 import { useAccountType } from '../hooks/useAccountType';
 import IntroSlotPicker from '../components/IntroSlotPicker';
+import InterviewSteps from '../components/InterviewSteps';
 import RequestAiInterviewPanel from '../components/RequestAiInterviewPanel';
 import TalentSkillTags from '../components/TalentSkillTags';
 import ProfileVerificationBadge from '../components/ProfileVerificationBadge';
@@ -71,7 +72,7 @@ function TalentSummaryCard({ talent }) {
     <motion.div
       initial={{ opacity: 0, x: -24 }}
       animate={{ opacity: 1, x: 0 }}
-      className="bg-white rounded-[1.5rem] sm:rounded-[2.5rem] border border-gray-200 shadow-sm overflow-hidden lg:sticky lg:top-28"
+      className="bg-white rounded-[1.5rem] sm:rounded-[2.5rem] border border-gray-200 shadow-sm overflow-hidden"
     >
       <div className="bg-black text-white p-5 sm:p-8 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-32 sm:w-40 h-32 sm:h-40 bg-red rounded-full blur-[90px] opacity-20 -mr-12 -mt-12 pointer-events-none" />
@@ -183,6 +184,7 @@ function ScheduleIntroPanel({
   clientIdentity,
   guestPrefillName,
   guestPrefillEmail,
+  onInterviewsChange,
 }) {
   return (
     <motion.div
@@ -206,6 +208,7 @@ function ScheduleIntroPanel({
           <p className="text-[11px] text-gray-400 font-semibold mt-2 leading-relaxed">
             Pick one of the times when the talent and our team are both free. Cal.com sends invites
             to you, HR, and the talent.
+            {isActivatedClient && ' You can hold up to 3 interviews with each talent — book as many as you need.'}
           </p>
         </div>
 
@@ -231,6 +234,7 @@ function ScheduleIntroPanel({
               guestCompany={isActivatedClient ? clientIdentity.company : ''}
               identityLocked={isActivatedClient}
               isLoggedInClient={isActivatedClient}
+              onInterviewsChange={onInterviewsChange}
               bookingTitle="Intro Interview"
             />
           )}
@@ -256,6 +260,11 @@ const RequestIntroPage = () => {
   const [scheduleError, setScheduleError] = useState('');
   const [clientIdentity, setClientIdentity] = useState(null);
   const [clientIdentityLoading, setClientIdentityLoading] = useState(false);
+
+  const [interviewProgress, setInterviewProgress] = useState({ interviews: null, timeZone: '' });
+  const handleInterviewsChange = useCallback((interviews, timeZone) => {
+    setInterviewProgress({ interviews, timeZone });
+  }, []);
 
   const isLoggedInClient = accountType === 'client' && Boolean(clientIdentity?.email);
   const canRequestAiInterview = isLoggedInClient && Boolean(clientIdentity?.activated);
@@ -383,17 +392,26 @@ const RequestIntroPage = () => {
               <ScheduleIntroPanel
                 talent={talent}
                 scheduleError={scheduleError}
-                clientIdentityLoading={clientIdentityLoading}
+                clientIdentityLoading={clientIdentityLoading || accountType === 'loading'}
                 isActivatedClient={isLoggedInClient}
                 clientIdentity={clientIdentity}
                 guestPrefillName={guestPrefillName}
                 guestPrefillEmail={guestPrefillEmail}
+                onInterviewsChange={handleInterviewsChange}
               />
             </div>
           )}
 
           <div className={`${canRequestIntro ? 'lg:col-span-2 order-2 lg:order-1' : ''}`}>
             <TalentSummaryCard talent={talent} />
+            {isLoggedInClient && interviewProgress.interviews && (
+              <div className="bg-white rounded-[1.5rem] border border-gray-200 shadow-sm p-4 sm:p-6 mt-6">
+                <InterviewSteps
+                  interviews={interviewProgress.interviews}
+                  clientTimeZone={interviewProgress.timeZone}
+                />
+              </div>
+            )}
           </div>
 
           {!canRequestIntro && (

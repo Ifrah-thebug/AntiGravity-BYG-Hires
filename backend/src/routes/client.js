@@ -4,6 +4,8 @@ const clientActivation = require('../services/clientActivationService');
 const discoveryStore = require('../services/discoveryBookingStore');
 const voiceInterviewRequestStore = require('../services/voiceInterviewRequestStore');
 const db = require('../services/dbService');
+const introSlots = require('../services/introSlotsService');
+const { requireActivatedClient } = require('../middleware/requireActivatedClient');
 const { createClient } = require('@supabase/supabase-js');
 
 const router = express.Router();
@@ -23,7 +25,22 @@ const activateLimiter = rateLimit({
   message: { error: 'Too many attempts. Please try again later.' },
 });
 
-router.use(activateLimiter);
+/** Read on every page load to detect a logged-in client, so it needs far more room than activation. */
+const dashboardLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again later.' },
+});
+
+const DASHBOARD_READS = new Set(['/dashboard/overview', '/dashboard/interviews']);
+
+router.use((req, res, next) =>
+  req.method === 'GET' && DASHBOARD_READS.has(req.path)
+    ? dashboardLimiter(req, res, next)
+    : activateLimiter(req, res, next)
+);
 
 const signupLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -320,6 +337,17 @@ router.get('/dashboard/overview', async (req, res) => {
   } catch (err) {
     console.error('[client/dashboard/overview]', err?.message || err);
     return res.status(500).json({ error: 'Could not load client dashboard.' });
+  }
+});
+
+/** Client dashboard: interview steps per talent. The client comes from the login token, never the URL. */
+router.get('/dashboard/interviews', requireActivatedClient, async (req, res) => {
+  try {
+    const talents = await introSlots.listInterviewProgressForClient(req.client.email);
+    return res.json({ ok: true, talents });
+  } catch (err) {
+    console.error('[client/dashboard/interviews]', err?.message || err);
+    return res.status(500).json({ error: 'Could not load your interviews.' });
   }
 });
 
