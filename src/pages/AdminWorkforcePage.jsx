@@ -686,11 +686,13 @@ const AdminWorkforcePage = () => {
   const rows = useMemo(() => {
     const contracts = snap?.contracts || [];
     return (snap?.engagements || []).map((e) => {
-      const c = contracts.find((x) => x.engagementId === e.id && x.status !== 'void') || null;
+      const c = contracts.find((x) => x.engagementId === e.id && x.kind !== 'client' && x.status !== 'void') || null;
+      const own = contracts.find((x) => x.engagementId === e.id && x.kind === 'client' && x.status !== 'void') || null;
       const has = (role) => (c?.signatures || []).some((s) => s.role === role && s.signedAt);
       return {
         e,
         c,
+        own,
         needsByg: Boolean(c && ['ready_to_sign', 'partially_signed'].includes(c.status) && c.aiReviewStatus === 'pass' && !has('byg')),
         needsReview: Boolean(c && !['signed', 'void'].includes(c.status) && c.aiReviewStatus !== 'pass'),
         waiting: Boolean(c && c.status !== 'signed' && (!has('client') || !has('talent'))),
@@ -873,7 +875,11 @@ const AdminWorkforcePage = () => {
                         onReview={() => run(`rev-${r.c.id}`, () => reviewWorkforceContract(r.c.id), 'Review re-run.')}
                         onSign={(payload) =>
                           run(`sign-${r.c.id}`, () => adminSignWorkforceContract(r.c.id, payload), (res) =>
-                            res.invoice ? `Engagement active — invoice ${res.invoice.invoiceNumber} issued.` : 'BYG signature saved.'
+                            res.invoice
+                              ? `Engagement active — invoice ${res.invoice.invoiceNumber} issued.`
+                              : r.own && r.own.status !== 'signed'
+                                ? 'BYG signature saved. The hire goes active once the company contract is signed too.'
+                                : 'BYG signature saved.'
                           )
                         }
                       />
@@ -974,7 +980,7 @@ const AdminWorkforcePage = () => {
                 <EmptyState icon={Users} title="No engagements yet" />
               ) : (
                 <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200">
-                  {rows.map(({ e, c }) => (
+                  {rows.map(({ e, c, own }) => (
                     <div key={e.id} className="px-5 py-4">
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                       <div>
@@ -994,7 +1000,12 @@ const AdminWorkforcePage = () => {
                         {c && c.status !== 'signed' ? <SignatureSteps signatures={c.signatures} /> : null}
                         {c ? (
                           <button type="button" onClick={() => setOpenContract(openContract === c.id ? null : c.id)} className={btn.small}>
-                            <FileSignature size={12} /> Contract
+                            <FileSignature size={12} /> {own ? 'BYG contract' : 'Contract'}
+                          </button>
+                        ) : null}
+                        {own ? (
+                          <button type="button" onClick={() => setOpenContract(openContract === own.id ? null : own.id)} className={btn.small}>
+                            <FileSignature size={12} /> Company contract{own.status === 'signed' ? ' ✓' : ''}
                           </button>
                         ) : null}
                         {e.status === 'active' ? (
@@ -1027,6 +1038,11 @@ const AdminWorkforcePage = () => {
                         ) : null}
                       </div>
                     </div>
+                    {own && openContract === own.id ? (
+                      <div className="mt-4">
+                        <ContractRow contract={own} engagement={e} counterpartLabel={`${e.talentName || e.talentEmail} → ${e.clientName}`} />
+                      </div>
+                    ) : null}
                     {c && openContract === c.id ? (
                       <div className="mt-4">
                         <ContractRow

@@ -17,8 +17,9 @@ import { STATUS_BADGE_CLASS, STATUS_LABELS } from '../../lib/profileReview';
 import { fetchAdminAssessmentScores } from '../../lib/adminAssessments';
 import { scoreBadgeClass } from '../../lib/skillAssessmentDisplay';
 import AdminAssessmentAttempts from './AdminAssessmentAttempts';
+import DeleteTalentSection from './DeleteTalentSection';
 
-const TalentDetailModal = ({ talent, onClose, onDownload }) => {
+const TalentDetailModal = ({ talent, onClose, onDownload, onDeleted }) => {
   if (!talent) return null;
 
   return (
@@ -123,6 +124,7 @@ const TalentDetailModal = ({ talent, onClose, onDownload }) => {
                 </a>
               )}
             </div>
+            <DeleteTalentSection key={talent.id} talent={talent} onDeleted={onDeleted} />
           </div>
         </motion.div>
       </motion.div>
@@ -319,6 +321,12 @@ const AdminCandidatesPanel = () => {
             talent={selected}
             onClose={() => setSelected(null)}
             onDownload={handleDownload}
+            onDeleted={(gone) => {
+              setSelected(null);
+              setTalents((list) => list.filter((t) => t.id !== gone.id));
+              setNotice(`${gone.displayName} was deleted.`);
+              setTimeout(() => setNotice(''), 6000);
+            }}
           />
         )}
       </AnimatePresence>

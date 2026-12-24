@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Eye, Search, UserPlus } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Eye, FileSignature, Search } from 'lucide-react';
 import { clientHireTalent, previewWorkforceContract } from '../../lib/workforceApi';
 import { splitInclusiveTotal } from '../../lib/workforceFee';
 import { BusyLabel, DocumentPreview, Field, Money, btn, inputClass } from './WorkforceUi';
+import SignatureCapture, { signatureReady } from '../SignatureCapture';
+import HireContractsStep from './HireContractsStep';
 import TalentHrDetailsCard from './TalentHrDetailsCard';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -19,6 +21,9 @@ export default function ClientHireWizard({
   currencies = ['USD'],
   initialTalentId = null,
   initialJobId = null,
+  companyTemplate = null,
+  onTemplateChange,
+  platformTerms = null,
   onHired,
   onError,
 }) {
@@ -35,6 +40,14 @@ export default function ClientHireWizard({
   });
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(null);
+  const [contractMode, setContractMode] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [accepted, setAccepted] = useState(false);
+  const [signatureData, setSignatureData] = useState('');
+  const [consent, setConsent] = useState(false);
+  const contractsStep = useRef(null);
+  // A client who uploaded a contract normally wants both signed.
+  const mode = contractMode || (companyTemplate ? 'both' : 'byg');
 
   const selected = useMemo(() => talent.find((t) => String(t.id) === String(selectedId)) || null, [talent, selectedId]);
   const openJobs = jobs.filter((j) => j.status === 'open' || j.status === 'on_hold');
@@ -71,7 +84,7 @@ export default function ClientHireWizard({
 
   const gross = Number(terms.salaryAmount) || 0;
   const { total, fee, contractor } = splitInclusiveTotal(gross, defaultFeePercent);
-  const canSubmit = selected && gross > 0 && terms.roleTitle.trim() && terms.startDate;
+  const termsReady = Boolean(selected && gross > 0 && terms.roleTitle.trim() && terms.startDate);
 
   const body = () => ({
     talentId: selected.id,
@@ -84,9 +97,31 @@ export default function ClientHireWizard({
     startDate: terms.startDate,
   });
 
+  const contractsIssue = !termsReady
+    ? 'Enter the pay, position and start date first.'
+    : mode === 'byg'
+      ? null
+      : !draft
+        ? companyTemplate
+          ? 'Preparing your company contract…'
+          : 'Upload your company contract before hiring.'
+        : draft.termsKey !== JSON.stringify(body())
+          ? 'Updating your company contract…'
+          : mode === 'client' && !accepted
+            ? 'Accept the BYG platform terms to continue.'
+            : null;
+  // Nobody signs a contract they were not shown.
+  const unread = mode !== 'client' && !preview ? 'Open and read the BYG contract above before signing.' : null;
+  const blocker =
+    contractsIssue ||
+    unread ||
+    (!signatureReady(signatureData) ? 'Add your signature.' : !consent ? 'Tick the box to confirm you agree.' : null);
+  const canSubmit = !blocker;
+
   const set = (k) => (e) => {
     setTerms((t) => ({ ...t, [k]: e.target.value }));
     setPreview('');
+    setConsent(false);
   };
 
   const loadPreview = async () => {
@@ -105,7 +140,7 @@ export default function ClientHireWizard({
     setBusy('hire');
     onError('');
     try {
-      const res = await clientHireTalent(body());
+      const res = await clientHireTalent({ ...body(), ...contractsStep.current.getChoice(), signatureData, consent });
       onHired(res, selected);
     } catch (err) {
       onError(err.message);
@@ -138,6 +173,9 @@ export default function ClientHireWizard({
                   if (String(t.id) !== String(selectedId)) {
                     setTerms((prev) => ({ ...prev, roleTitle: '', salaryAmount: '' }));
                     setPreview('');
+                    setDraft(null);
+                    setAccepted(false);
+                    setConsent(false);
                   }
                   setSelectedId(t.id);
                   setStep(2);
@@ -170,7 +208,10 @@ export default function ClientHireWizard({
             <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Hiring</p>
             <p className="text-sm font-black text-black">{selected?.name || 'Selected talent'}</p>
           </div>
-          <button type="button" onClick={() => setStep(1)} className={btn.small}>
+          <button type="button" onClick={() => {
+              contractsStep.current?.keepEdits();
+              setStep(1);
+            }} className={btn.small}>
             Change
           </button>
         </div>
@@ -240,16 +281,68 @@ export default function ClientHireWizard({
           </Field>
         </div>
 
-        <button type="button" disabled={!canSubmit || busy} onClick={loadPreview} className={`${btn.secondary} mt-6`}>
+        <HireContractsStep
+          ref={contractsStep}
+          mode={mode}
+          onMode={(m) => {
+            setContractMode(m);
+            setConsent(false);
+          }}
+          template={companyTemplate}
+          onTemplate={onTemplateChange}
+          terms={selected ? body() : null}
+          termsReady={termsReady}
+          draft={draft}
+          onDraft={setDraft}
+          platformTerms={platformTerms}
+          accepted={accepted}
+          onAccepted={setAccepted}
+          talentName={selected?.name}
+          onError={onError}
+        />
+
+        <button
+          type="button"
+          disabled={!termsReady || busy}
+          onClick={loadPreview}
+          className={mode === 'client' ? 'hidden' : `${btn.secondary} mt-6`}
+        >
           <BusyLabel busy={busy === 'preview'} busyText="Preparing…">
-            <Eye size={14} /> Preview contract
+            <Eye size={14} /> Read the BYG contract
           </BusyLabel>
         </button>
-        {preview ? (
+        {preview && mode !== 'client' ? (
           <div className="mt-4">
             <DocumentPreview html={preview} />
           </div>
         ) : null}
+
+        <div className="mt-8 rounded-2xl border border-gray-200 bg-gray-50 p-5">
+          <p className="text-sm font-black text-black">Sign &amp; hire</p>
+          <p className="mb-4 mt-1 text-[11px] font-medium text-gray-500">
+            {mode === 'both' ? 'One signature goes on both contracts. ' : ''}
+            {selected?.name || 'The talent'} receives {mode === 'both' ? 'them' : 'the contract'} already signed by you.
+          </p>
+          <SignatureCapture value={signatureData} onChange={setSignatureData} />
+          <label className="mt-4 flex items-start gap-3 text-xs font-semibold text-gray-700">
+            <input type="checkbox" className="mt-0.5 accent-[#ff3d3d]" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <span>
+              I have read and agree to{' '}
+              {mode === 'both'
+                ? 'the BYG Hires Independent Contractor Agreement and my company contract'
+                : mode === 'client'
+                  ? 'my company contract'
+                  : 'the BYG Hires Independent Contractor Agreement'}
+              , and I accept that my electronic signature is legally binding.
+            </span>
+          </label>
+          {blocker ? <p className="mt-4 text-[11px] font-bold text-black">{blocker}</p> : null}
+          <button type="button" disabled={!canSubmit || busy} onClick={confirm} className={`${btn.accent} mt-4 w-full sm:w-auto`}>
+            <BusyLabel busy={busy === 'hire'} busyText="Signing & sending…">
+              <FileSignature size={14} /> Sign &amp; hire {selected?.name?.split(' ')[0] || 'talent'} <ArrowRight size={14} />
+            </BusyLabel>
+          </button>
+        </div>
       </div>
 
       <aside className="h-fit rounded-[2rem] border border-gray-200 bg-white p-6 shadow-xl">
@@ -284,18 +377,20 @@ export default function ClientHireWizard({
           </p>
         ) : null}
         <ol className="mt-6 space-y-2 border-t border-gray-100 pt-5 text-[11px] font-medium text-gray-500">
-          <li>1. Clicking Hire emails the talent (and you) a link to review &amp; sign the contract.</li>
-          <li>2. BYG Hires countersigns after you and the talent have signed.</li>
-          <li>3. First invoice is issued once all three have signed — pay by card, wallet, or manually.</li>
+          <li>1. You sign once below. The talent is emailed {mode === 'both' ? 'both contracts' : 'the contract'} with your signature on.</li>
+          <li>
+            2.{' '}
+            {mode === 'client'
+              ? 'The talent signs your company contract.'
+              : `The talent signs, then BYG Hires countersigns${mode === 'both' ? ' the BYG contract' : ''}.`}
+          </li>
+          <li>
+            3. First invoice is issued once {mode === 'both' ? 'both contracts are fully signed' : mode === 'client' ? 'the talent has signed' : 'everyone has signed'} — pay by card, wallet, or manually.
+          </li>
         </ol>
         <p className="mt-4 rounded-xl border border-red/15 bg-red/5 px-3 py-2.5 text-[11px] font-semibold leading-relaxed text-red">
-          An email will be sent to the talent as soon as you click Hire.
+          The talent is emailed as soon as you click Sign &amp; hire.
         </p>
-        <button type="button" disabled={!canSubmit || busy} onClick={confirm} className={`${btn.accent} mt-4 w-full`}>
-          <BusyLabel busy={busy === 'hire'} busyText="Creating contract…">
-            <UserPlus size={14} /> Hire {selected?.name?.split(' ')[0] || 'talent'} <ArrowRight size={14} />
-          </BusyLabel>
-        </button>
       </aside>
     </div>
   );

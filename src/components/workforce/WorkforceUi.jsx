@@ -237,15 +237,15 @@ export function BusyLabel({ busy, children, busyText = 'Working…' }) {
   );
 }
 
-/** Client / Talent / BYG signature progress chips. */
-export function SignatureSteps({ signatures = [] }) {
+/** Signature progress chips. BYG Hires does not sign the client's own contract. */
+export function SignatureSteps({ signatures = [], kind = 'byg' }) {
   const has = (role) => signatures.some((s) => s.role === role && s.signedAt);
   return (
     <div className="flex flex-wrap gap-2">
       {[
         ['client', 'Client'],
         ['talent', 'Talent'],
-        ['byg', 'BYG Hires'],
+        ...(kind === 'client' ? [] : [['byg', 'BYG Hires']]),
       ].map(([role, label]) => (
         <span
           key={role}

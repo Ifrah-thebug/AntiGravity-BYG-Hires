@@ -74,8 +74,8 @@ app.use(
   express.raw({ type: 'application/json' }),
   calWebhookRouter
 );
-// Drawn contract signatures (PNG data-URLs) exceed the default 100kb body limit.
-app.use('/api/workforce', express.json({ limit: '1mb' }));
+// Drawn signatures and company contracts (letterhead images) exceed the default 100kb body limit.
+app.use('/api/workforce', express.json({ limit: '4mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(session({
@@ -100,6 +100,7 @@ app.use('/api/admin/talent-import', adminTalentImportRouter);
 app.use('/api/admin/profile-review', adminProfileReviewRouter);
 app.use('/api/admin/assessments', require('./routes/adminAssessments'));
 app.use('/api/admin/clients', require('./routes/adminClients'));
+app.use('/api/admin/talents', require('./routes/adminTalents'));
 app.use('/api/admin/intros', require('./routes/adminIntros'));
 app.use('/api/talent/chat', require('./routes/talentChat'));
 app.use('/api/portfolio-access', require('./routes/portfolioAccess'));

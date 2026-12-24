@@ -67,16 +67,29 @@ async function send(to, subject, html, logLabel) {
 const who = (eng) => escapeHtml(eng.talentName || eng.talentEmail);
 const role = (eng) => escapeHtml(eng.roleTitle || 'Remote contractor');
 
-/** New engagement: both parties get the contract to sign. */
-async function contractReady(eng) {
+/** New engagement: both parties get the contract(s) to sign. */
+async function contractReady(eng, { clientSigned = false } = {}) {
+  const mode = eng.contractMode || 'byg';
+  const both = mode === 'both';
+  const own = mode === 'client';
+  const client = escapeHtml(eng.clientName);
   await send(
     eng.talentEmail,
-    `Your BYG Hires contract with ${eng.clientName} is ready to sign`,
+    both
+      ? `Your 2 contracts with ${eng.clientName} are ready to sign`
+      : own
+        ? `Your contract with ${eng.clientName} is ready to sign`
+        : `Your BYG Hires contract with ${eng.clientName} is ready to sign`,
     layout({
       heading: 'Congratulations — you have an offer',
       paragraphs: [
         `<strong>${escapeHtml(eng.clientName)}</strong> would like to hire you as <strong>${role(eng)}</strong> through BYG Hires.`,
-        'Review and sign your Independent Contractor Agreement. Your engagement starts once the client, you and BYG Hires have all signed.',
+        ...(clientSigned ? [`${client} has already signed. ${both ? 'Both contracts are' : 'The contract is'} waiting for your signature.`] : []),
+        both
+          ? `There are <strong>two contracts to sign</strong>: the BYG Hires platform agreement and ${client}’s own company contract. Your engagement starts once both are fully signed.`
+          : own
+            ? `Review and sign ${client}’s company contract. Your engagement starts once you and ${client} have signed.`
+            : 'Review and sign your Independent Contractor Agreement. Your engagement starts once the client, you and BYG Hires have all signed.',
       ],
       ctaLabel: 'Review & sign',
       ctaHref: appUrl('/talent/workforce'),
@@ -87,12 +100,20 @@ async function contractReady(eng) {
   if (eng.clientEmail) {
     await send(
       eng.clientEmail,
-      `Sign your BYG Hires contract for ${eng.talentName || 'your new hire'}`,
+      clientSigned
+        ? `You signed and sent the ${both ? 'contracts' : 'contract'} to ${eng.talentName || 'your new hire'}`
+        : `Sign your ${both ? 'contracts' : own ? 'contract' : 'BYG Hires contract'} for ${eng.talentName || 'your new hire'}`,
       layout({
         heading: 'Your hire is in motion',
         paragraphs: [
-          `We created the contract for <strong>${who(eng)}</strong> as <strong>${role(eng)}</strong>.`,
-          'Sign it from your workspace. Your first invoice is issued as soon as all three parties have signed.',
+          `We created the ${both ? 'two contracts' : 'contract'} for <strong>${who(eng)}</strong> as <strong>${role(eng)}</strong>.`,
+          clientSigned
+            ? `Your signature is on ${both ? 'both contracts' : 'the contract'}. There is nothing more for you to sign. Your first invoice is issued once ${own ? 'the talent has signed' : 'the talent and BYG Hires have signed'}.`
+            : both
+            ? 'Sign the BYG Hires agreement and your company contract from your workspace. Your first invoice is issued once both are fully signed.'
+            : own
+              ? 'Sign it from your workspace. Your first invoice is issued as soon as you and the talent have signed.'
+              : 'Sign it from your workspace. Your first invoice is issued as soon as all three parties have signed.',
         ],
         ctaLabel: 'Open workspace',
         ctaHref: appUrl('/client/workforce'),
@@ -105,7 +126,7 @@ async function contractReady(eng) {
     `[Workforce] New hire: ${eng.talentName || eng.talentEmail} → ${eng.clientName}`,
     layout({
       heading: 'New engagement created',
-      paragraphs: [`${who(eng)} → <strong>${escapeHtml(eng.clientName)}</strong> as ${role(eng)}.`, 'BYG signs once the client and talent have signed.'],
+      paragraphs: [`${who(eng)} → <strong>${escapeHtml(eng.clientName)}</strong> as ${role(eng)}.`, own ? 'Client’s own contract only — no BYG countersignature needed. The client accepted the platform terms.' : 'BYG signs once the client and talent have signed.'],
       ctaLabel: 'Open Workforce',
       ctaHref: appUrl('/admin/workforce'),
     }),
@@ -189,6 +210,26 @@ async function contractUpdated(eng, { clearedRoles = [], actorEmail = null, term
   }
 
   if (resign && clearedRoles.includes('byg')) await awaitingBygSignature(eng);
+}
+
+/** The client changed the wording of their own contract for this hire. */
+async function companyContractUpdated(eng, { clearedRoles = [] } = {}) {
+  await send(
+    eng.talentEmail,
+    `Updated contract from ${eng.clientName} — please review & sign`,
+    layout({
+      heading: 'Your company contract was updated',
+      paragraphs: [
+        `<strong>${escapeHtml(eng.clientName)}</strong> changed the wording of their contract for <strong>${role(eng)}</strong>.`,
+        clearedRoles.includes('talent')
+          ? 'Your earlier signature on this contract was cleared — please read the new version and sign again.'
+          : 'Please read the new version and sign when ready.',
+      ],
+      ctaLabel: 'Review & sign',
+      ctaHref: appUrl('/talent/workforce?tab=contracts'),
+    }),
+    'company_contract_updated'
+  );
 }
 
 function normalizeNotifyEmail(email) {
@@ -356,6 +397,7 @@ module.exports = {
   contractReady,
   awaitingBygSignature,
   contractUpdated,
+  companyContractUpdated,
   engagementActive,
   invoiceIssued,
   manualPaymentByClient,

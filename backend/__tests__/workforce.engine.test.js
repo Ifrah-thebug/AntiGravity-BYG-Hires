@@ -107,7 +107,7 @@ describe('Workforce HRIS engine', () => {
       const { engagement, contract, invoice } = hireAndSign(engine);
       expect(contract.status).toBe('signed');
       expect(engine.getEngagement(engagement.id).status).toBe('active');
-      expect(invoice).toMatchObject({ periodIndex: 0, periodStart: '2026-01-31', periodEnd: '2026-02-27', total: 4400 });
+      expect(invoice).toMatchObject({ periodIndex: 0, periodStart: '2026-01-31', periodEnd: '2026-02-27', total: 4000 });
     });
   });
 
@@ -140,8 +140,8 @@ describe('Workforce HRIS engine', () => {
     test('manual pay → payout → release balances the ledger', () => {
       const { invoice } = hireAndSign(engine);
       const { payoutId } = engine.payInvoice(invoice.id, { method: 'manual', providerRef: 'WIRE-1' });
-      expect(engine.ledgerBalance('cash')).toBe(4400);
-      expect(engine.ledgerBalance('talent_payable')).toBe(4000);
+      expect(engine.ledgerBalance('cash')).toBe(4000);
+      expect(engine.ledgerBalance('talent_payable')).toBe(3600);
       expect(engine.ledgerBalance('byg_fee_revenue')).toBe(400);
       expect(() => engine.payInvoice(invoice.id, { method: 'manual' })).toThrow(/already paid/i);
 
@@ -165,14 +165,14 @@ describe('Workforce HRIS engine', () => {
 
     test('Tap: amount must match, capture applies once, late capture credits wallet', () => {
       const { invoice } = hireAndSign(engine);
-      engine.recordTapCharge({ id: 'chg_1', purpose: 'invoice_pay', ownerEmail: CLIENT, invoiceId: invoice.id, amount: 4400, currency: 'USD' });
+      engine.recordTapCharge({ id: 'chg_1', purpose: 'invoice_pay', ownerEmail: CLIENT, invoiceId: invoice.id, amount: 4000, currency: 'USD' });
       expect(() => engine.fulfillTapCharge('chg_1', 1, 'USD')).toThrow(/mismatch/);
-      expect(engine.fulfillTapCharge('chg_1', 4400, 'usd').invoice.status).toBe('paid');
-      expect(engine.fulfillTapCharge('chg_1', 4400, 'USD').duplicate).toBe(true);
+      expect(engine.fulfillTapCharge('chg_1', 4000, 'usd').invoice.status).toBe('paid');
+      expect(engine.fulfillTapCharge('chg_1', 4000, 'USD').duplicate).toBe(true);
 
-      engine.recordTapCharge({ id: 'chg_2', purpose: 'invoice_pay', ownerEmail: CLIENT, invoiceId: invoice.id, amount: 4400, currency: 'USD' });
-      expect(engine.fulfillTapCharge('chg_2', 4400, 'USD').creditedToWallet).toBe(true);
-      expect(engine.listWallets(CLIENT)[0].balance).toBe(4400);
+      engine.recordTapCharge({ id: 'chg_2', purpose: 'invoice_pay', ownerEmail: CLIENT, invoiceId: invoice.id, amount: 4000, currency: 'USD' });
+      expect(engine.fulfillTapCharge('chg_2', 4000, 'USD').creditedToWallet).toBe(true);
+      expect(engine.listWallets(CLIENT)[0].balance).toBe(4000);
     });
 
     test('verifying payout details attaches them to pending payouts', () => {

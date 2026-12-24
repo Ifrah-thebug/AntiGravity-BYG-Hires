@@ -16,6 +16,7 @@ const {
   stampSignaturesOnHtml,
   isFullySigned,
 } = require('./bygContractTemplate');
+const cc = require('./clientContract');
 const { deterministicReview } = require('./aiContractReview');
 const { CADENCES, isIsoDate, todayIso, addDays, periodBounds, duePeriodIndexes } = require('./periods');
 
@@ -193,6 +194,7 @@ function createMemoryStore() {
     // Test fixtures for directory / client lookups
     talentProfiles: [],
     clients: [],
+    clientContractTemplates: [],
   };
 }
 
@@ -243,6 +245,9 @@ function createWorkforceEngine(seedStore) {
 
   function createEngagement(input, actorEmail = null) {
     const v = validateEngagementInput(input);
+    const contractMode = cc.CONTRACT_MODES.includes(input.contractMode) ? input.contractMode : 'byg';
+    const clientDocument = contractMode === 'byg' ? null : cc.prepareForSigning(input.clientDocument);
+    assert(contractMode !== 'client' || input.platformTerms, 'PLATFORM_TERMS_REQUIRED', 'Accept the BYG Hires platform terms to send only your own contract');
 
     const existing = db.engagements.find(
       (e) =>
@@ -273,6 +278,8 @@ function createWorkforceEngine(seedStore) {
       introBookingId: input.introBookingId || null,
       ambassadorPlacementId: input.ambassadorPlacementId || null,
       externalIds: input.externalIds || {},
+      contractMode,
+      platformTerms: contractMode === 'client' ? input.platformTerms : null,
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
@@ -291,13 +298,16 @@ function createWorkforceEngine(seedStore) {
     audit('engagement.created', 'engagement', engagement.id, { talentEmail: v.talentEmail, amount: v.amount }, actorEmail);
 
     let contract = null;
-    try {
-      contract = createContractFromTemplate(engagement.id, actorEmail);
-      contract = reviewContract(contract.id, actorEmail);
-    } catch (_e) {
-      /* keep draft if review fails */
+    if (contractMode !== 'client') {
+      try {
+        contract = createContractFromTemplate(engagement.id, actorEmail);
+        contract = reviewContract(contract.id, actorEmail);
+      } catch (_e) {
+        /* keep draft if review fails */
+      }
     }
-    return { engagement: getEngagement(engagement.id), salary: getOpenSalary(engagement.id), contract, created: true };
+    const clientContract = clientDocument ? createClientContract(engagement.id, clientDocument, actorEmail) : null;
+    return { engagement: getEngagement(engagement.id), salary: getOpenSalary(engagement.id), contract, clientContract, created: true };
   }
 
   function listEngagements(filter = {}) {
@@ -328,7 +338,7 @@ function createWorkforceEngine(seedStore) {
     assert(eng.status !== 'ended', 'ENGAGEMENT_ENDED', 'Engagement has already ended');
     const prev = eng.status;
     if (status === 'active') {
-      const signed = db.contracts.find((c) => c.engagementId === id && c.status === 'signed');
+      const signed = cc.hireIsFullySigned(eng.contractMode, listContracts({ engagementId: id }));
       assert(signed, 'CONTRACT_REQUIRED', 'Cannot activate engagement without a signed contract');
     }
     if (status === 'ended') {
@@ -349,13 +359,16 @@ function createWorkforceEngine(seedStore) {
     assert(template, 'NO_TEMPLATE', 'No active contract template');
     assert(engView.salary, 'NO_SALARY', 'Engagement has no salary schedule');
 
-    const existing = db.contracts.find((c) => c.engagementId === engagementId && !['void', 'signed'].includes(c.status));
+    const existing = db.contracts.find(
+      (c) => c.engagementId === engagementId && c.kind !== 'client' && !['void', 'signed'].includes(c.status)
+    );
     if (existing) return existing;
 
     const filled = buildFilledFields(engView, engView.salary);
     const contract = {
       id: uid(),
       engagementId,
+      kind: 'byg',
       templateId: template.id,
       filledFields: filled,
       renderedHtml: renderContractHtml(template.bodyHtml || BYG_CONTRACT_HTML, filled),
@@ -377,6 +390,75 @@ function createWorkforceEngine(seedStore) {
     return contract;
   }
 
+  /** The client's own document for this hire — `document` must come from prepareForSigning(). */
+  function createClientContract(engagementId, document, actorEmail = null) {
+    const eng = getEngagement(engagementId);
+    const contract = {
+      id: uid(),
+      engagementId,
+      kind: 'client',
+      templateId: null,
+      document,
+      filledFields: buildFilledFields(eng, eng.salary),
+      renderedHtml: cc.renderDocument(document),
+      status: 'ready_to_sign',
+      aiReviewStatus: 'pass',
+      aiFindings: [],
+      aiRaw: null,
+      docHash: cc.documentHash(document),
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    db.contracts.push(contract);
+    const row = engRow(engagementId);
+    if (row.status === 'offered') row.status = 'contracted';
+    audit('contract.created', 'contract', contract.id, { kind: 'client', docHash: contract.docHash }, actorEmail);
+    return contract;
+  }
+
+  /** Replace the wording of one hire's company contract; earlier signatures no longer count. */
+  function setClientDocument(contract, document) {
+    const clearedRoles = db.signatures.filter((s) => s.contractId === contract.id && s.signedAt).map((s) => s.role);
+    db.signatures = db.signatures.filter((s) => s.contractId !== contract.id);
+    Object.assign(contract, {
+      document,
+      docHash: cc.documentHash(document),
+      renderedHtml: cc.renderDocument(document),
+      status: 'ready_to_sign',
+      updatedAt: nowIso(),
+    });
+    return clearedRoles;
+  }
+
+  function updateClientContractDocument(contractId, input, expectedHash, actorEmail = null) {
+    const contract = getContract(contractId);
+    assert(contract.kind === 'client', 'INVALID_CONTRACT', 'Only your own company contract can be edited like this');
+    assert(!['signed', 'void'].includes(contract.status), 'CONTRACT_LOCKED', 'A fully signed contract cannot be changed');
+    assert(contract.docHash === expectedHash, 'CONTRACT_CHANGED', 'This contract was changed somewhere else. Reload the page and try again.');
+    const document = cc.prepareForSigning(input);
+    if (cc.documentHash(document) === contract.docHash) return { contract, clearedRoles: [], changed: false };
+    const clearedRoles = setClientDocument(contract, document);
+    audit('contract.document_edited', 'contract', contractId, { clearedRoles, docHash: contract.docHash }, actorEmail);
+    return { contract, clearedRoles, changed: true };
+  }
+
+  function getClientContractTemplate(clientId) {
+    return db.clientContractTemplates.find((t) => t.clientId === clientId) || null;
+  }
+
+  function saveClientContractTemplate(clientId, { name, fileName = null, document }, actorEmail = null) {
+    const template = { clientId, name, fileName, document, updatedAt: nowIso() };
+    db.clientContractTemplates = [...db.clientContractTemplates.filter((t) => t.clientId !== clientId), template];
+    audit('client_template.saved', 'client', clientId, { name, fileName }, actorEmail);
+    return template;
+  }
+
+  function deleteClientContractTemplate(clientId, actorEmail = null) {
+    db.clientContractTemplates = db.clientContractTemplates.filter((t) => t.clientId !== clientId);
+    audit('client_template.deleted', 'client', clientId, {}, actorEmail);
+    return true;
+  }
+
   function getContract(id) {
     const c = db.contracts.find((x) => x.id === id);
     assert(c, 'NOT_FOUND', 'Contract not found');
@@ -392,6 +474,7 @@ function createWorkforceEngine(seedStore) {
 
   function fillContract(contractId, fields, actorEmail = null) {
     const contract = getContract(contractId);
+    assert(contract.kind !== 'client', 'INVALID_CONTRACT', 'Edit the company contract document instead');
     assert(
       ['draft', 'needs_fixes', 'pending_ai', 'ready_to_sign'].includes(contract.status),
       'CONTRACT_LOCKED',
@@ -410,6 +493,7 @@ function createWorkforceEngine(seedStore) {
 
   function reviewContract(contractId, actorEmail = null) {
     const contract = getContract(contractId);
+    if (contract.kind === 'client') return contract;
     const eng = getEngagement(contract.engagementId);
     const template = db.templates.find((t) => t.id === contract.templateId);
     const result = deterministicReview({
@@ -444,6 +528,12 @@ function createWorkforceEngine(seedStore) {
     const eng = engRow(contract.engagementId);
     const salary = getOpenSalary(contract.engagementId);
     assert(salary, 'NO_SALARY', 'No salary schedule');
+    const siblings = listContracts({ engagementId: contract.engagementId }).filter((c) => c.status !== 'void');
+    assert(
+      contract.kind !== 'client' || !siblings.some((c) => c.kind !== 'client'),
+      'USE_BYG_CONTRACT',
+      'Change the pay, role or dates on the BYG Hires contract — your company contract follows'
+    );
 
     const next = {};
     if (patch.startDate != null && patch.startDate !== '') {
@@ -478,7 +568,17 @@ function createWorkforceEngine(seedStore) {
       'Provide startDate, roleTitle, salaryAmount, bygFeePercent, currency, and/or cadence'
     );
 
-    const clearedRoles = db.signatures.filter((s) => s.contractId === contractId && s.signedAt).map((s) => s.role);
+    const changedFields = {
+      ...(next.startDate ? { start_date: next.startDate } : {}),
+      ...(next.roleTitle ? { role_title: next.roleTitle } : {}),
+      ...(next.salaryAmount != null ? { salary_amount: String(next.salaryAmount) } : {}),
+      ...(next.bygFeePercent != null ? { byg_fee_percent: String(next.bygFeePercent) } : {}),
+      ...(next.currency ? { currency: next.currency } : {}),
+      ...(next.cadence ? { cadence: next.cadence } : {}),
+    };
+    const sync = cc.planTermSync(siblings, changedFields); // throws before anything is changed
+
+    const cleared = new Set(db.signatures.filter((s) => s.contractId === contractId && s.signedAt).map((s) => s.role));
     db.signatures = db.signatures.filter((s) => s.contractId !== contractId);
 
     if (next.startDate) {
@@ -491,20 +591,16 @@ function createWorkforceEngine(seedStore) {
     if (next.currency) salary.currency = next.currency;
     if (next.cadence) salary.cadence = next.cadence;
 
-    contract.status = 'draft';
-    contract.docHash = null;
-    fillContract(
-      contractId,
-      {
-        ...(next.startDate ? { start_date: next.startDate } : {}),
-        ...(next.roleTitle ? { role_title: next.roleTitle } : {}),
-        ...(next.salaryAmount != null ? { salary_amount: String(next.salaryAmount) } : {}),
-        ...(next.bygFeePercent != null ? { byg_fee_percent: String(next.bygFeePercent) } : {}),
-        ...(next.currency ? { currency: next.currency } : {}),
-        ...(next.cadence ? { cadence: next.cadence } : {}),
-      },
-      actorEmail
-    );
+    for (const s of sync) {
+      s.contract.filledFields = { ...s.contract.filledFields, ...changedFields };
+      if (s.changed || s.contract.id === contractId) setClientDocument(s.contract, s.document).forEach((r) => cleared.add(r));
+    }
+    if (contract.kind !== 'client') {
+      contract.status = 'draft';
+      contract.docHash = null;
+      fillContract(contractId, changedFields, actorEmail);
+    }
+    const clearedRoles = [...cleared];
     const reviewed = reviewContract(contractId, actorEmail);
     audit('contract.terms_updated', 'contract', contractId, { ...next, clearedRoles }, actorEmail);
     return { contract: reviewed, clearedRoles, terms: next };
@@ -552,14 +648,17 @@ function createWorkforceEngine(seedStore) {
     return { signatureId: sig.id, otp, expiresAt: sig.otpExpiresAt };
   }
 
-  function signContract(contractId, role, { otp, signatureData, consent, ip, signerEmail }) {
+  function signContract(contractId, role, { otp, signatureData, consent, ip, signerEmail, documentHash }) {
     const contract = getContract(contractId);
     const eng = getEngagement(contract.engagementId);
     assertSignerAllowed(eng, role, signerEmail);
+    const kind = contract.kind || 'byg';
+    assert(cc.REQUIRED_ROLES[kind].includes(role), 'INVALID_ROLE', 'BYG Hires is not a party to the company contract');
     assert(consent === true, 'CONSENT_REQUIRED', 'Consent is required to sign');
     const cleanSig = normalizeSignatureData(signatureData);
     assert(cleanSig, 'SIGNATURE_REQUIRED', 'Type your full name or draw a signature');
     assertSignable(contract);
+    if (kind === 'client') cc.assertSameDocument(contract, documentHash);
 
     const sig = findSignature(contractId, role) || newSignature(contractId, role, signerEmail);
     assert(!sig.signedAt, 'ALREADY_SIGNED', `${role} already signed`);
@@ -585,13 +684,16 @@ function createWorkforceEngine(seedStore) {
 
     const signedList = db.signatures.filter((s) => s.contractId === contractId && s.signedAt);
     const signedRoles = signedList.map((s) => s.role);
-    const complete = isFullySigned(signedRoles);
-    contract.renderedHtml = stampSignaturesOnHtml(contract.renderedHtml, signedList);
+    const complete = isFullySigned(signedRoles, cc.REQUIRED_ROLES[kind]);
+    contract.renderedHtml =
+      kind === 'client' ? cc.renderDocument(contract.document, signedList) : stampSignaturesOnHtml(contract.renderedHtml, signedList);
     contract.status = complete ? 'signed' : 'partially_signed';
     contract.updatedAt = nowIso();
 
+    // `complete` = this contract; `activated` = every contract sent for the hire.
+    const activated = complete && cc.hireIsFullySigned(eng.contractMode, listContracts({ engagementId: contract.engagementId }));
     let invoice = null;
-    if (complete) {
+    if (activated) {
       const row = engRow(contract.engagementId);
       if (row.status !== 'ended') {
         row.status = 'active';
@@ -599,8 +701,8 @@ function createWorkforceEngine(seedStore) {
       }
       invoice = issueInvoiceForPeriod(contract.engagementId, 0, normalizeEmail(signerEmail)).invoice;
     }
-    audit('contract.signed', 'contract', contractId, { role, complete, roles: signedRoles }, normalizeEmail(signerEmail));
-    return { ...contract, signatures: signedList, complete, signedRoles, invoice };
+    audit('contract.signed', 'contract', contractId, { role, complete, activated, roles: signedRoles, docHash: contract.docHash }, normalizeEmail(signerEmail));
+    return { ...contract, signatures: signedList, complete, activated, signedRoles, invoice };
   }
 
   function listSignatures(contractId) {
@@ -1055,7 +1157,7 @@ function createWorkforceEngine(seedStore) {
   function snapshot() {
     return {
       engagements: listEngagements(),
-      contracts: db.contracts.map((c) => ({ ...c, signatures: listSignatures(c.id) })),
+      contracts: db.contracts.map((c) => ({ ...cc.publicContract(c), signatures: listSignatures(c.id) })),
       invoices: listInvoices(),
       payouts: listPayouts(),
       paymentAccounts: listPaymentAccounts(),
@@ -1094,6 +1196,10 @@ function createWorkforceEngine(seedStore) {
     getEngagement,
     updateEngagementStatus,
     createContractFromTemplate,
+    updateClientContractDocument,
+    getClientContractTemplate,
+    saveClientContractTemplate,
+    deleteClientContractTemplate,
     getContract,
     listContracts,
     fillContract,

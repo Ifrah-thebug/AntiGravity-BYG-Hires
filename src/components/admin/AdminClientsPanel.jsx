@@ -298,7 +298,7 @@ const ClientDetailModal = ({ clientId, onClose }) => {
                                 >
                                   <div>
                                     <p className="text-xs font-bold text-gray-800">
-                                      Contract · {c.status?.replace(/_/g, ' ')}
+                                      {(c.renderedHtml || '').includes('class="cc-doc"') ? 'Company contract' : 'BYG contract'} · {c.status?.replace(/_/g, ' ')}
                                     </p>
                                     <p className="text-[10px] text-gray-400 font-medium">
                                       Signed: {(c.signedRoles || []).length

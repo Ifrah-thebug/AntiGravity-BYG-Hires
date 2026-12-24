@@ -1,5 +1,5 @@
 /**
- * Minimal in-memory stand-in for the supabase-js query builder (only what the intro code uses).
+ * Minimal in-memory stand-in for the supabase-js query builder (only what the tested code uses).
  * `missingColumns`: columns that behave as if the migration has not run (PostgREST error).
  */
 function createFakeSupabase({ tables = {}, missingColumns = [] } = {}) {
@@ -46,6 +46,23 @@ function createFakeSupabase({ tables = {}, missingColumns = [] } = {}) {
         payload = row;
         return builder;
       },
+      upsert(row, { onConflict = 'id' } = {}) {
+        op = 'upsert';
+        payload = { row, keys: onConflict.split(',') };
+        return builder;
+      },
+      delete() {
+        op = 'delete';
+        return builder;
+      },
+      is(col, val) {
+        filters.push((r) => (r[col] ?? null) === val);
+        return builder;
+      },
+      ilike(col, val) {
+        filters.push((r) => String(r[col] ?? '').toLowerCase() === String(val).replace(/\\/g, '').toLowerCase());
+        return builder;
+      },
       eq(col, val) {
         filters.push((r) => (r[col] ?? null) === val);
         return builder;
@@ -75,6 +92,11 @@ function createFakeSupabase({ tables = {}, missingColumns = [] } = {}) {
         return builder;
       },
       not(col, operator, val) {
+        if (operator === 'in') {
+          const vals = val.slice(1, -1).split(',').map((v) => v.replace(/"/g, ''));
+          filters.push((r) => !vals.includes(r[col]));
+          return builder;
+        }
         filters.push((r) => !(operator === 'is' && val === null ? r[col] == null : r[col] === val));
         return builder;
       },
@@ -118,9 +140,17 @@ function createFakeSupabase({ tables = {}, missingColumns = [] } = {}) {
       const matches = data[table].filter((r) => filters.every((f) => f(r)));
       let rows;
       if (op === 'insert') {
-        const row = { id: `id-${++seq}`, created_at: new Date().toISOString(), ...payload };
-        data[table].push(row);
-        rows = [row];
+        rows = (Array.isArray(payload) ? payload : [payload]).map((p) => ({ id: `id-${++seq}`, created_at: new Date().toISOString(), ...p }));
+        data[table].push(...rows);
+      } else if (op === 'upsert') {
+        const { row, keys } = payload;
+        const found = data[table].find((r) => keys.every((k) => r[k] === row[k]));
+        if (found) Object.assign(found, row);
+        else data[table].push({ id: `id-${++seq}`, created_at: new Date().toISOString(), ...row });
+        rows = [found || data[table][data[table].length - 1]];
+      } else if (op === 'delete') {
+        data[table] = data[table].filter((r) => !matches.includes(r));
+        rows = matches;
       } else if (op === 'update') {
         matches.forEach((r) => Object.assign(r, payload));
         rows = matches;

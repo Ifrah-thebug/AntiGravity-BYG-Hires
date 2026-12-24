@@ -171,12 +171,14 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-function isFullySigned(roles) {
+function isFullySigned(roles, required = ['client', 'talent', 'byg']) {
   const set = new Set(roles || []);
-  return set.has('client') && set.has('talent') && set.has('byg');
+  return required.every((r) => set.has(r));
 }
 
 module.exports = {
+  SIGNATURE_IMAGE,
+  escapeHtml,
   BYG_CONTRACT_NAME,
   BYG_CONTRACT_VERSION,
   BYG_CONTRACT_REQUIRED_FIELDS,

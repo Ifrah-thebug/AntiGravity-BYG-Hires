@@ -121,6 +121,23 @@ export const changeContractStartDate = (contractId, startDate) =>
   patch(`/api/workforce/me/contracts/${contractId}/start-date`, { startDate });
 export const updateContractTerms = (contractId, terms) =>
   patch(`/api/workforce/me/contracts/${contractId}/terms`, terms);
+
+// Client's own company contract
+export const fetchCompanyTemplate = () => authFetch('/api/workforce/me/contract-template');
+/** Converts a .docx for preview — nothing is stored until saveCompanyTemplate. */
+export async function importCompanyContract(file) {
+  const { Authorization } = await authHeaders();
+  const body = new FormData();
+  body.append('file', file);
+  return apiFetch('/api/workforce/me/contract-template/import', { method: 'POST', headers: { Authorization }, body });
+}
+export const saveCompanyTemplate = (body) => put('/api/workforce/me/contract-template', body);
+export const deleteCompanyTemplate = () => authFetch('/api/workforce/me/contract-template', { method: 'DELETE' });
+export const draftCompanyContract = (body) => post('/api/workforce/me/contract-draft', body);
+export const fetchCompanyContractDocument = (contractId) => authFetch(`/api/workforce/me/contracts/${contractId}/document`);
+export const saveCompanyContractDocument = (contractId, document, documentHash) =>
+  put(`/api/workforce/me/contracts/${contractId}/document`, { document, documentHash });
+
 export const fetchMyJobs = () => authFetch('/api/workforce/me/jobs');
 export const createMyJob = (body) => post('/api/workforce/me/jobs', body);
 export const updateMyJob = (jobId, body) => patch(`/api/workforce/me/jobs/${jobId}`, body);

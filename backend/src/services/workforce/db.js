@@ -27,6 +27,7 @@ const {
   stampSignaturesOnHtml,
   isFullySigned,
 } = require('./bygContractTemplate');
+const cc = require('./clientContract');
 const { reviewContractContent } = require('./aiContractReview');
 const { CADENCES, isIsoDate, todayIso, duePeriodIndexes } = require('./periods');
 
@@ -46,7 +47,7 @@ function isMissingSchema(err) {
 /** Turn a PostgREST / Postgres error into one with a stable `code` for routes. */
 function dbError(error) {
   if (isMissingSchema(error)) {
-    const err = new Error('Workforce database is not migrated — run supabase/workforce_v3_production.sql.');
+    const err = new Error('Workforce database is not migrated — run supabase/workforce_v3_production.sql, then workforce_v4_client_contracts.sql.');
     err.code = 'SCHEMA_MISSING';
     return err;
   }
@@ -96,6 +97,8 @@ function mapEngagement(row, salary = null) {
     introBookingId: row.intro_booking_id,
     ambassadorPlacementId: row.ambassador_placement_id,
     externalIds: row.external_ids || {},
+    contractMode: row.contract_mode || 'byg',
+    platformTerms: row.platform_terms || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     salary,
@@ -122,6 +125,8 @@ function mapContract(row) {
   return {
     id: row.id,
     engagementId: row.engagement_id,
+    kind: row.kind || 'byg',
+    document: row.document || null,
     templateId: row.template_id,
     filledFields: row.filled_fields || {},
     renderedHtml: row.rendered_html || null,
@@ -144,6 +149,7 @@ function mapSignature(row) {
     signatureData: row.signature_data,
     consent: row.consent,
     signedAt: row.signed_at,
+    docHash: row.doc_hash,
     createdAt: row.created_at,
   };
 }
@@ -335,6 +341,7 @@ async function templateBody(templateId) {
 
 async function withRenderedHtml(contract) {
   if (!contract || contract.renderedHtml) return contract;
+  if (contract.kind === 'client') return { ...contract, renderedHtml: cc.renderDocument(contract.document) };
   const t = await templateBody(contract.templateId);
   return { ...contract, renderedHtml: renderContractHtml(t.body_html, contract.filledFields) };
 }
@@ -377,6 +384,9 @@ const supabaseStore = {
   // ── Engagements ──
   async createEngagement(input, actorEmail = null) {
     const v = validateEngagementInput(input);
+    const contractMode = cc.CONTRACT_MODES.includes(input.contractMode) ? input.contractMode : 'byg';
+    const clientDocument = contractMode === 'byg' ? null : cc.prepareForSigning(input.clientDocument);
+    assert(contractMode !== 'client' || input.platformTerms, 'PLATFORM_TERMS_REQUIRED', 'Accept the BYG Hires platform terms to send only your own contract');
 
     let q = supabaseAdmin
       .from('wf_engagements')
@@ -408,6 +418,9 @@ const supabaseStore = {
         intro_booking_id: input.introBookingId || null,
         ambassador_placement_id: input.ambassadorPlacementId || null,
         external_ids: input.externalIds || {},
+        // Omitted for plain BYG hires so they keep working before the v4 migration.
+        ...(contractMode === 'byg' ? {} : { contract_mode: contractMode }),
+        ...(contractMode === 'client' ? { platform_terms: input.platformTerms } : {}),
       })
       .select('*')
       .single();
@@ -431,14 +444,26 @@ const supabaseStore = {
     const salary = mapSalary(salaryRow);
 
     let contract = null;
-    try {
-      contract = await this.createContractFromTemplate(eng.id, actorEmail);
-      contract = await this.reviewContract(contract.id, actorEmail);
-    } catch (cErr) {
-      console.warn('[workforce] auto-contract:', cErr?.message || cErr);
+    if (contractMode !== 'client') {
+      try {
+        contract = await this.createContractFromTemplate(eng.id, actorEmail);
+        contract = await this.reviewContract(contract.id, actorEmail);
+      } catch (cErr) {
+        console.warn('[workforce] auto-contract:', cErr?.message || cErr);
+      }
+    }
+    let clientContract = null;
+    if (clientDocument) {
+      try {
+        clientContract = await this.createClientContract(eng.id, clientDocument, actorEmail);
+      } catch (cErr) {
+        // Never leave a half-made hire behind: nobody has been emailed yet.
+        await supabaseAdmin.from('wf_engagements').delete().eq('id', eng.id);
+        throw cErr;
+      }
     }
     const fresh = await this.getEngagement(eng.id);
-    return { engagement: fresh, salary, contract, created: true };
+    return { engagement: fresh, salary, contract, clientContract, created: true };
   },
 
   async listEngagements(filter = {}) {
@@ -506,13 +531,8 @@ const supabaseStore = {
     const eng = await this.getEngagement(id);
     assert(eng.status !== 'ended', 'ENGAGEMENT_ENDED', 'Engagement has already ended');
     if (status === 'active') {
-      const { data: signed } = await supabaseAdmin
-        .from('wf_contracts')
-        .select('id')
-        .eq('engagement_id', id)
-        .eq('status', 'signed')
-        .limit(1);
-      assert(signed?.length, 'CONTRACT_REQUIRED', 'Cannot activate engagement without a signed contract');
+      const signed = cc.hireIsFullySigned(eng.contractMode, await this.listContracts({ engagementId: id }));
+      assert(signed, 'CONTRACT_REQUIRED', 'Cannot activate engagement without a signed contract');
     }
     const patch = { status, updated_at: nowIso() };
     if (status === 'ended') {
@@ -536,9 +556,9 @@ const supabaseStore = {
       .from('wf_contracts')
       .select('*')
       .eq('engagement_id', engagementId)
-      .not('status', 'in', '("void","signed")')
-      .limit(1);
-    if (open?.[0]) return withRenderedHtml(mapContract(open[0]));
+      .not('status', 'in', '("void","signed")');
+    const openByg = (open || []).find((c) => c.kind !== 'client');
+    if (openByg) return withRenderedHtml(mapContract(openByg));
 
     const { data: template } = await supabaseAdmin
       .from('wf_contract_templates')
@@ -570,6 +590,100 @@ const supabaseStore = {
     return mapContract(contract);
   },
 
+  /** The client's own document for this hire — `document` must come from prepareForSigning(). */
+  async createClientContract(engagementId, document, actorEmail = null) {
+    const eng = await this.getEngagement(engagementId);
+    const docHash = cc.documentHash(document);
+    const { data, error } = await supabaseAdmin
+      .from('wf_contracts')
+      .insert({
+        engagement_id: engagementId,
+        kind: 'client',
+        document,
+        filled_fields: buildFilledFields(eng, eng.salary),
+        rendered_html: cc.renderDocument(document),
+        status: 'ready_to_sign',
+        ai_review_status: 'pass',
+        doc_hash: docHash,
+      })
+      .select('*')
+      .single();
+    check(error);
+    if (eng.status === 'offered') {
+      await supabaseAdmin.from('wf_engagements').update({ status: 'contracted', updated_at: nowIso() }).eq('id', engagementId);
+    }
+    await audit('contract.created', 'contract', data.id, { kind: 'client', docHash }, actorEmail);
+    return mapContract(data);
+  },
+
+  /**
+   * Replace the wording of one hire's company contract. The update only applies to the
+   * version we read (doc_hash), so it cannot race a signature or another edit.
+   */
+  async setClientDocument(contract, document, extra = {}) {
+    const docHash = cc.documentHash(document);
+    const { data, error } = await supabaseAdmin
+      .from('wf_contracts')
+      .update({
+        ...extra,
+        document,
+        doc_hash: docHash,
+        rendered_html: cc.renderDocument(document),
+        status: 'ready_to_sign',
+        updated_at: nowIso(),
+      })
+      .eq('id', contract.id)
+      .eq('doc_hash', contract.docHash)
+      .not('status', 'in', '("signed","void")')
+      .select('*')
+      .maybeSingle();
+    check(error);
+    assert(data, 'CONTRACT_CHANGED', 'This contract was signed or changed just now. Reload the page and try again.');
+    const { data: removed, error: sErr } = await supabaseAdmin
+      .from('wf_signatures')
+      .delete()
+      .eq('contract_id', contract.id)
+      .select('role, signed_at');
+    check(sErr);
+    return { contract: mapContract(data), clearedRoles: (removed || []).filter((s) => s.signed_at).map((s) => s.role) };
+  },
+
+  async updateClientContractDocument(contractId, input, expectedHash, actorEmail = null) {
+    const contract = await this.getContract(contractId);
+    assert(contract.kind === 'client', 'INVALID_CONTRACT', 'Only your own company contract can be edited like this');
+    assert(!['signed', 'void'].includes(contract.status), 'CONTRACT_LOCKED', 'A fully signed contract cannot be changed');
+    assert(contract.docHash === expectedHash, 'CONTRACT_CHANGED', 'This contract was changed somewhere else. Reload the page and try again.');
+    const document = cc.prepareForSigning(input);
+    if (cc.documentHash(document) === contract.docHash) return { contract, clearedRoles: [], changed: false };
+    const result = await this.setClientDocument(contract, document);
+    await audit('contract.document_edited', 'contract', contractId, { clearedRoles: result.clearedRoles, docHash: result.contract.docHash }, actorEmail);
+    return { ...result, changed: true };
+  },
+
+  async getClientContractTemplate(clientId) {
+    const { data, error } = await supabaseAdmin.from('wf_client_contract_templates').select('*').eq('client_id', clientId).maybeSingle();
+    check(error);
+    return data
+      ? { clientId: data.client_id, name: data.name, fileName: data.file_name, document: data.document, updatedAt: data.updated_at }
+      : null;
+  },
+
+  async saveClientContractTemplate(clientId, { name, fileName = null, document }, actorEmail = null) {
+    const { error } = await supabaseAdmin
+      .from('wf_client_contract_templates')
+      .upsert({ client_id: clientId, name, file_name: fileName, document, updated_by: actorEmail, updated_at: nowIso() }, { onConflict: 'client_id' });
+    check(error);
+    await audit('client_template.saved', 'client', clientId, { name, fileName }, actorEmail);
+    return this.getClientContractTemplate(clientId);
+  },
+
+  async deleteClientContractTemplate(clientId, actorEmail = null) {
+    const { error } = await supabaseAdmin.from('wf_client_contract_templates').delete().eq('client_id', clientId);
+    check(error);
+    await audit('client_template.deleted', 'client', clientId, {}, actorEmail);
+    return true;
+  },
+
   async listContracts(filter = {}) {
     let q = supabaseAdmin.from('wf_contracts').select('*').order('created_at', { ascending: false });
     if (filter.engagementId) q = q.eq('engagement_id', filter.engagementId);
@@ -592,6 +706,7 @@ const supabaseStore = {
 
   async fillContract(contractId, fields, actorEmail = null) {
     const contract = await this.getContract(contractId);
+    assert(contract.kind !== 'client', 'INVALID_CONTRACT', 'Edit the company contract document instead');
     assert(
       ['draft', 'needs_fixes', 'pending_ai', 'ready_to_sign'].includes(contract.status),
       'CONTRACT_LOCKED',
@@ -619,6 +734,7 @@ const supabaseStore = {
 
   async reviewContract(contractId, actorEmail = null) {
     const contract = await this.getContract(contractId);
+    if (contract.kind === 'client') return contract;
     const eng = await this.getEngagement(contract.engagementId);
     const t = await templateBody(contract.templateId);
 
@@ -677,6 +793,12 @@ const supabaseStore = {
     assert(!['signed', 'void'].includes(contract.status), 'CONTRACT_LOCKED', 'A fully signed contract cannot be changed');
     const eng = await this.getEngagement(contract.engagementId);
     assert(eng.salary, 'NO_SALARY', 'No salary schedule');
+    const siblings = (await this.listContracts({ engagementId: contract.engagementId })).filter((c) => c.status !== 'void');
+    assert(
+      contract.kind !== 'client' || !siblings.some((c) => c.kind !== 'client'),
+      'USE_BYG_CONTRACT',
+      'Change the pay, role or dates on the BYG Hires contract — your company contract follows'
+    );
 
     const next = {};
     if (patch.startDate != null && patch.startDate !== '') {
@@ -710,13 +832,39 @@ const supabaseStore = {
       'Provide startDate, roleTitle, salaryAmount, bygFeePercent, currency, and/or cadence'
     );
 
+    const changedFields = {
+      ...(next.startDate ? { start_date: next.startDate } : {}),
+      ...(next.roleTitle ? { role_title: next.roleTitle } : {}),
+      ...(next.salaryAmount != null ? { salary_amount: String(next.salaryAmount) } : {}),
+      ...(next.bygFeePercent != null ? { byg_fee_percent: String(next.bygFeePercent) } : {}),
+      ...(next.currency ? { currency: next.currency } : {}),
+      ...(next.cadence ? { cadence: next.cadence } : {}),
+    };
+    const sync = cc.planTermSync(siblings, changedFields); // throws before anything is changed
+    const cleared = new Set();
+
+    // Company contracts first: their update is the one that can be refused (raced by a signature).
+    let syncedSelf = null;
+    for (const s of sync) {
+      const filled = { filled_fields: { ...s.contract.filledFields, ...changedFields } };
+      if (s.changed || s.contract.id === contractId) {
+        const r = await this.setClientDocument(s.contract, s.document, filled);
+        r.clearedRoles.forEach((role) => cleared.add(role));
+        if (s.contract.id === contractId) syncedSelf = r.contract;
+      } else {
+        const { error: fErr } = await supabaseAdmin.from('wf_contracts').update(filled).eq('id', s.contract.id);
+        check(fErr);
+      }
+    }
+
     const { data: removed, error: sErr } = await supabaseAdmin
       .from('wf_signatures')
       .delete()
       .eq('contract_id', contractId)
       .select('role, signed_at');
     check(sErr);
-    const clearedRoles = (removed || []).filter((s) => s.signed_at).map((s) => s.role);
+    (removed || []).filter((s) => s.signed_at).forEach((s) => cleared.add(s.role));
+    const clearedRoles = [...cleared];
 
     const engPatch = { updated_at: nowIso() };
     if (next.startDate) engPatch.start_date = next.startDate;
@@ -741,24 +889,18 @@ const supabaseStore = {
       check(salErr);
     }
 
+    if (syncedSelf) {
+      await audit('contract.terms_updated', 'contract', contractId, { ...next, clearedRoles }, actorEmail);
+      return { contract: syncedSelf, clearedRoles, terms: next };
+    }
+
     const { error: cErr } = await supabaseAdmin
       .from('wf_contracts')
       .update({ status: 'draft', doc_hash: null, updated_at: nowIso() })
       .eq('id', contractId);
     check(cErr);
 
-    await this.fillContract(
-      contractId,
-      {
-        ...(next.startDate ? { start_date: next.startDate } : {}),
-        ...(next.roleTitle ? { role_title: next.roleTitle } : {}),
-        ...(next.salaryAmount != null ? { salary_amount: String(next.salaryAmount) } : {}),
-        ...(next.bygFeePercent != null ? { byg_fee_percent: String(next.bygFeePercent) } : {}),
-        ...(next.currency ? { currency: next.currency } : {}),
-        ...(next.cadence ? { cadence: next.cadence } : {}),
-      },
-      actorEmail
-    );
+    await this.fillContract(contractId, changedFields, actorEmail);
     const reviewed = await this.reviewContract(contractId, actorEmail);
     await audit('contract.terms_updated', 'contract', contractId, { ...next, clearedRoles }, actorEmail);
     return { contract: reviewed, clearedRoles, terms: next };
@@ -794,15 +936,19 @@ const supabaseStore = {
     return { signatureId: data.id, otp, expiresAt: expires };
   },
 
-  async signContract(contractId, role, { otp, signatureData, consent, ip, signerEmail }) {
+  async signContract(contractId, role, { otp, signatureData, consent, ip, signerEmail, documentHash }) {
     const contract = await this.getContract(contractId);
     const eng = await this.getEngagement(contract.engagementId);
     assertSignerAllowed(eng, role, signerEmail);
+    const isClientDoc = contract.kind === 'client';
+    const requiredRoles = cc.REQUIRED_ROLES[contract.kind];
+    assert(requiredRoles.includes(role), 'INVALID_ROLE', 'BYG Hires is not a party to the company contract');
     assert(consent === true, 'CONSENT_REQUIRED', 'Consent is required to sign');
     const cleanSig = normalizeSignatureData(signatureData);
     assert(cleanSig, 'SIGNATURE_REQUIRED', 'Type your full name or draw a signature');
     assert(['ready_to_sign', 'partially_signed'].includes(contract.status), 'NOT_READY', 'Contract is not ready to sign');
     assert(contract.aiReviewStatus === 'pass', 'AI_BLOCK', 'AI review must pass before signing');
+    if (isClientDoc) cc.assertSameDocument(contract, documentHash);
 
     const email = normalizeEmail(signerEmail);
     let { data: sig } = await supabaseAdmin
@@ -849,25 +995,33 @@ const supabaseStore = {
     assert(signedRow, 'ALREADY_SIGNED', `${role} already signed`);
 
     const signatures = await this.listSignatures(contractId);
-    const signed = signatures.filter((s) => s.signedAt);
+    const signed = signatures.filter((s) => s.signedAt && (!isClientDoc || s.docHash === docHash));
     const signedRoles = signed.map((s) => s.role);
-    const complete = isFullySigned(signedRoles);
+    const complete = isFullySigned(signedRoles, requiredRoles);
 
-    const { data: updated, error } = await supabaseAdmin
+    let update = supabaseAdmin
       .from('wf_contracts')
       .update({
         status: complete ? 'signed' : 'partially_signed',
-        rendered_html: stampSignaturesOnHtml(contract.renderedHtml, signed),
+        rendered_html: isClientDoc ? cc.renderDocument(contract.document, signed) : stampSignaturesOnHtml(contract.renderedHtml, signed),
         doc_hash: docHash,
         updated_at: nowIso(),
       })
-      .eq('id', contractId)
-      .select('*')
-      .single();
+      .eq('id', contractId);
+    if (isClientDoc) update = update.eq('doc_hash', docHash);
+    const { data: updated, error } = await update.select('*').maybeSingle();
     check(error);
+    if (!updated) {
+      // The client edited the document while this signature was being saved.
+      await supabaseAdmin.from('wf_signatures').delete().eq('id', sig.id).eq('doc_hash', docHash);
+      cc.assertSameDocument(contract, null);
+    }
 
+    // `complete` = this contract; `activated` = every contract sent for the hire.
+    const activated =
+      complete && cc.hireIsFullySigned(eng.contractMode, await this.listContracts({ engagementId: contract.engagementId }));
     let invoice = null;
-    if (complete) {
+    if (activated) {
       await supabaseAdmin
         .from('wf_engagements')
         .update({ status: 'active', updated_at: nowIso() })
@@ -877,8 +1031,8 @@ const supabaseStore = {
       await this.markCandidateHired(contract.engagementId);
     }
 
-    await audit('contract.signed', 'contract', contractId, { role, complete, roles: signedRoles }, email);
-    return { ...mapContract(updated), signatures, complete, signedRoles, invoice };
+    await audit('contract.signed', 'contract', contractId, { role, complete, activated, roles: signedRoles, docHash }, email);
+    return { ...mapContract(updated), signatures, complete, activated, signedRoles, invoice };
   },
 
   async listSignatures(contractId) {
@@ -1624,7 +1778,7 @@ const supabaseStore = {
     const sigs = await this.listSignaturesFor(contracts.map((c) => c.id));
     return {
       engagements,
-      contracts: contracts.map((c) => ({ ...c, signatures: sigs.get(c.id) || [] })),
+      contracts: contracts.map((c) => ({ ...cc.publicContract(c), signatures: sigs.get(c.id) || [] })),
       invoices,
       payouts,
       paymentAccounts,

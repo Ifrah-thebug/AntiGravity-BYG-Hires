@@ -41,6 +41,25 @@ export async function fetchAllTalentsForAdmin() {
   return (data || []).map(mapProfileToAdminTalent);
 }
 
+const API_BASE = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
+
+async function adminRequest(path, options = {}) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('Not signed in.');
+  const resp = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+
+/** { blockers, keepsRecords, keepsLogin, confirmText } */
+export const checkTalentDelete = (id) => adminRequest(`/api/admin/talents/${encodeURIComponent(id)}/delete-check`);
+export const deleteTalentProfile = (id, confirm) =>
+  adminRequest(`/api/admin/talents/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ confirm }) });
+
 export function downloadTalentResume(talent) {
   const url = talent?.cvUrl?.trim();
   if (!url) return false;

@@ -6,6 +6,7 @@ import {
   Banknote,
   Briefcase,
   FileSignature,
+  FileText,
   LayoutDashboard,
   Receipt,
   UserPlus,
@@ -15,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import {
   updateContractTerms,
+  fetchCompanyTemplate,
   fetchMyClient,
   fetchMyJobs,
   fetchMyPayoutAccount,
@@ -28,6 +30,8 @@ import {
 import ContractSignCard from '../components/workforce/ContractSignCard';
 import ContractRow from '../components/workforce/ContractViewer';
 import ClientHireWizard from '../components/workforce/ClientHireWizard';
+import CompanyContractPanel from '../components/workforce/CompanyContractPanel';
+import { EditCompanyContract } from '../components/workforce/CompanyContractEditor';
 import ClientJobsPanel from '../components/workforce/ClientJobsPanel';
 import { InvoicesPanel, WalletPanel } from '../components/workforce/ClientBillingPanels';
 import TalentPayoutsPanel from '../components/workforce/TalentPayoutsPanel';
@@ -87,6 +91,14 @@ function MoneyList({ entries }) {
   ));
 }
 
+/** Keep one hire's contracts together, with the BYG Hires agreement first. */
+function byHireThenByg(contracts) {
+  const order = [...new Set(contracts.map((c) => c.engagementId))];
+  return [...contracts].sort(
+    (a, b) => order.indexOf(a.engagementId) - order.indexOf(b.engagementId) || (a.kind === 'client') - (b.kind === 'client')
+  );
+}
+
 export default function WorkforcePortalPage({ roleHint = 'talent' }) {
   const isClient = roleHint === 'client';
   const { user, loading: authLoading } = useAuth();
@@ -106,6 +118,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
   const [walletTxns, setWalletTxns] = useState([]);
   const [talent, setTalent] = useState([]);
   const [jobs, setJobs] = useState([]);
+  const [companyTemplate, setCompanyTemplate] = useState(null);
   const [payoutAccount, setPayoutAccount] = useState(null);
   const [payouts, setPayouts] = useState([]);
   const [hireTarget, setHireTarget] = useState(() => {
@@ -121,17 +134,19 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
       if (isClient) {
         const me = await fetchMyClient();
         setClient(me);
-        const [inv, wal, tal, jb] = await Promise.all([
+        const [inv, wal, tal, jb, tpl] = await Promise.all([
           fetchMyWorkforceInvoices(),
           fetchMyWallet(),
           fetchMyTalentOptions().catch(() => ({ talent: [] })),
           fetchMyJobs().catch(() => ({ jobs: [] })),
+          fetchCompanyTemplate().catch(() => ({ template: null })),
         ]);
         setInvoices(inv.invoices || []);
         setWallets(wal.wallets || []);
         setWalletTxns(wal.transactions || []);
         setTalent(tal.talent || []);
         setJobs(jb.jobs || []);
+        setCompanyTemplate(tpl.template || null);
       } else {
         const [acct, pay] = await Promise.all([fetchMyPayoutAccount(), fetchMyPayouts()]);
         setPayoutAccount(acct.account || null);
@@ -174,7 +189,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
 
   const needsMySig = useMemo(
     () =>
-      contracts.filter((c) => {
+      byHireThenByg(contracts).filter((c) => {
         if (!['ready_to_sign', 'partially_signed'].includes(c.status)) return false;
         const eng = engagements.find((e) => e.id === c.engagementId);
         if (!eng) return false;
@@ -202,6 +217,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
         { id: 'jobs', label: 'Jobs', icon: Briefcase, count: openJobs.length },
         { id: 'hire', label: 'Hire', icon: UserPlus },
         { id: 'contracts', label: 'Contracts', icon: FileSignature, count: needsMySig.length },
+        { id: 'template', label: 'My contract', icon: FileText },
         { id: 'invoices', label: 'Invoices', icon: Receipt, count: unpaid.length },
         { id: 'wallet', label: 'Wallet', icon: Wallet },
       ]
@@ -218,14 +234,21 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openForMe = (contract) => needsMySig.filter((c) => c.engagementId === contract.engagementId).length;
+  const hireContracts = (c) => contracts.filter((x) => x.engagementId === c.engagementId && x.status !== 'void');
+
   const sign = (contract) => (payload) =>
     run(
       `sign-${contract.id}`,
       () => signWorkforceContract(contract.id, { role: isClient ? 'client' : 'talent', ...payload }),
       (res) =>
-        res.contract?.status === 'signed'
-          ? 'Contract fully signed — welcome aboard!'
-          : 'Signed. We’ll notify you when the other parties have signed.'
+        res.contract?.activated
+          ? isClient
+            ? 'Everything is signed — the hire is active.'
+            : 'Everything is signed — welcome aboard!'
+          : openForMe(contract) > 1
+            ? 'Signed. There is one more contract for this hire to sign below.'
+            : 'Signed. We’ll notify you when the other parties have signed.'
     );
 
   const changeTerms = (contract) => async (terms) => {
@@ -240,7 +263,28 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
     return Boolean(res);
   };
 
-  const myContracts = contracts.filter((c) => myEngagements.some((e) => e.id === c.engagementId) && c.status !== 'void');
+  const editSlot = (c) =>
+    isClient && c.kind === 'client' ? (
+      <EditCompanyContract
+        contract={c}
+        talentName={engagements.find((e) => e.id === c.engagementId)?.talentName || ''}
+        onError={setError}
+        onSaved={async (res) => {
+          setSuccess(
+            !res.changed
+              ? 'No changes to save.'
+              : res.clearedRoles?.length
+                ? 'Contract updated and talent emailed. Earlier signatures on it were cleared.'
+                : 'Contract updated — the talent has been emailed.'
+          );
+          await reload();
+        }}
+      />
+    ) : null;
+  // With two contracts, pay/role/dates are changed on the BYG one and carried into the company one.
+  const canChangeTerms = (c) => isClient && (c.kind !== 'client' || !hireContracts(c).some((x) => x.kind !== 'client'));
+
+  const myContracts = byHireThenByg(contracts).filter((c) => myEngagements.some((e) => e.id === c.engagementId) && c.status !== 'void');
 
   // ── Gates ──
   if (authLoading || (!loaded && user)) {
@@ -292,14 +336,17 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
       const eng = engagements.find((e) => e.id === c.engagementId);
       return (
         <ContractSignCard
-          key={c.id}
+          // A changed company contract must be read and agreed to afresh.
+          key={c.kind === 'client' ? `${c.id}-${c.docHash}` : c.id}
           contract={c}
+          position={hireContracts(c).length === 2 ? `Contract ${c.kind === 'client' ? 2 : 1} of 2` : null}
+          editSlot={editSlot(c)}
           engagement={eng}
           role={isClient ? 'client' : 'talent'}
           busy={busy === `sign-${c.id}`}
           onSign={sign(c)}
           counterpartLabel={isClient ? eng?.talentName || 'Your hire' : eng?.clientName || 'Client'}
-          onChangeTerms={isClient ? changeTerms(c) : undefined}
+          onChangeTerms={canChangeTerms(c) ? changeTerms(c) : undefined}
           warnTalentEmail={isClient}
           dateBusy={busy === `date-${c.id}`}
         />
@@ -309,7 +356,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
   const teamList = (
     <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200">
       {myEngagements.map((e) => {
-        const c = contracts.find((x) => x.engagementId === e.id);
+        const open = byHireThenByg(contracts).filter((x) => x.engagementId === e.id && !['signed', 'void'].includes(x.status));
         return (
           <div key={e.id} className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-center md:justify-between">
             <div>
@@ -323,7 +370,9 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              {c && c.status !== 'signed' ? <SignatureSteps signatures={c.signatures} /> : null}
+              {open.map((c) => (
+                <SignatureSteps key={c.id} signatures={c.signatures} kind={c.kind} />
+              ))}
               <p className="text-sm font-black text-black">
                 <Money value={e.salary?.amount} currency={e.salary?.currency} />
                 <span className="text-[11px] font-medium text-gray-400"> / {e.salary?.cadence}</span>
@@ -465,7 +514,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
             <SectionTitle
               icon={UserPlus}
               title="Hire talent"
-              hint="Choose who you want to hire and agree their pay. We prepare a three-party contract for you, the talent and BYG Hires."
+              hint="Choose who you want to hire and agree their pay. Send the BYG Hires contract, your own company contract, or both."
             />
             <ClientHireWizard
               key={hireTarget?.nonce || 'hire'}
@@ -475,12 +524,19 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
               currencies={client?.currencies || ['USD']}
               initialTalentId={hireTarget?.talentId || null}
               initialJobId={hireTarget?.jobId || null}
+              companyTemplate={companyTemplate}
+              onTemplateChange={setCompanyTemplate}
+              platformTerms={client?.platformTerms || null}
               onError={setError}
               onHired={async (res, picked) => {
                 setHireTarget(null);
                 setSuccess(
                   res.created
-                    ? `Contract created for ${picked?.name || 'your hire'}. Sign it below — we've emailed them too.`
+                    ? `${res.clientContract && res.contract ? 'Both contracts' : 'Contract'} ${
+                        res.clientSigned
+                          ? `signed and sent to ${picked?.name || 'your hire'}. We'll email your first invoice once everyone has signed.`
+                          : `created for ${picked?.name || 'your hire'}, but your signature was not saved. Please sign below.`
+                      }`
                     : `You already have an open engagement with ${picked?.name || 'this talent'}.`
                 );
                 await reload();
@@ -518,7 +574,8 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
                         contract={c}
                         engagement={eng}
                         counterpartLabel={isClient ? eng?.talentName || 'Your hire' : eng?.clientName || 'Client'}
-                        canEditDate={isClient}
+                        canEditDate={canChangeTerms(c)}
+                        editSlot={editSlot(c)}
                         warnTalentEmail={isClient}
                         busy={busy === `date-${c.id}`}
                         onChangeTerms={changeTerms(c)}
@@ -529,6 +586,18 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
               </Card>
             ) : null}
           </div>
+        ) : null}
+
+        {/* ── Client: own contract template ── */}
+        {isClient && activeTab === 'template' ? (
+          <Card>
+            <SectionTitle
+              icon={FileText}
+              title="My company contract"
+              hint="Your own contract, sent alongside or instead of the BYG Hires contract. You can still change any clause for each person you hire."
+            />
+            <CompanyContractPanel template={companyTemplate} onChange={setCompanyTemplate} onError={setError} onSuccess={setSuccess} />
+          </Card>
         ) : null}
 
         {/* ── Talent: roles ── */}

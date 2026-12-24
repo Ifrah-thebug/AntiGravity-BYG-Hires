@@ -165,7 +165,28 @@ async function afterInvoiceIssued(invoice, eng = null) {
   return paid || invoice;
 }
 
-async function hire(input, actorEmail = null, { job = null, talent = null } = {}) {
+/** Put the client's signature on every contract of a new hire. Returns false if they still have to sign. */
+async function signAsClient(result, signature, signerEmail) {
+  try {
+    for (const key of ['contract', 'clientContract']) {
+      if (!result[key]) continue;
+      const { invoice, ...signed } = await call('signContract', result[key].id, 'client', {
+        ...signature,
+        signerEmail,
+        documentHash: result[key].docHash,
+      });
+      result[key] = signed;
+    }
+    return true;
+  } catch (err) {
+    // The hire exists; the client can still sign it from their Contracts tab.
+    console.error('[workforce] signing at hire failed:', err?.message || err);
+    return false;
+  }
+}
+
+/** `clientSignature` ({ signatureData, consent, ip }): the client signs while hiring, before the talent is emailed. */
+async function hire(input, actorEmail = null, { job = null, talent = null, clientSignature = null } = {}) {
   const result = await call('createEngagement', input, actorEmail);
   if (result.created) {
     if (job && talent) {
@@ -175,7 +196,8 @@ async function hire(input, actorEmail = null, { job = null, talent = null } = {}
         console.warn('[workforce] job link failed:', err?.message || err);
       }
     }
-    await notify.contractReady(result.engagement);
+    result.clientSigned = clientSignature ? await signAsClient(result, clientSignature, actorEmail) : false;
+    await notify.contractReady(result.engagement, { clientSigned: result.clientSigned });
   }
   return result;
 }
@@ -183,10 +205,15 @@ async function hire(input, actorEmail = null, { job = null, talent = null } = {}
 async function sign(contractId, role, opts) {
   const result = await call('signContract', contractId, role, opts);
   const eng = await call('getEngagement', result.engagementId);
-  if (result.complete) {
+  if (result.activated) {
     await notify.engagementActive(eng);
     if (result.invoice) result.invoice = await afterInvoiceIssued(result.invoice, eng);
-  } else if (result.signedRoles?.includes('client') && result.signedRoles?.includes('talent')) {
+  } else if (
+    result.kind !== 'client' &&
+    !result.complete &&
+    result.signedRoles?.includes('client') &&
+    result.signedRoles?.includes('talent')
+  ) {
     await notify.awaitingBygSignature(eng);
   }
   return result;
@@ -205,6 +232,15 @@ async function updateContractTerms(contractId, patch, actorEmail) {
     terms: result.terms || patch,
   });
   return { ...result, engagement: eng };
+}
+
+/** Client rewrote the wording of one hire's own contract → talent reviews and signs again. */
+async function updateClientContractDocument(contractId, document, expectedHash, actorEmail) {
+  const result = await call('updateClientContractDocument', contractId, document, expectedHash, actorEmail);
+  if (result.changed) {
+    await notify.companyContractUpdated(await call('getEngagement', result.contract.engagementId), { clearedRoles: result.clearedRoles });
+  }
+  return result;
 }
 
 /** Recurring billing (cron + admin "Run billing"). */
@@ -292,6 +328,9 @@ const PASS_THROUGH = [
   'getEngagement',
   'updateEngagementStatus',
   'createContractFromTemplate',
+  'getClientContractTemplate',
+  'saveClientContractTemplate',
+  'deleteClientContractTemplate',
   'listContracts',
   'getContract',
   'fillContract',
@@ -346,6 +385,7 @@ module.exports = {
   sign,
   changeStartDate,
   updateContractTerms,
+  updateClientContractDocument,
   runBilling,
   clientManualPay,
   releasePayout,

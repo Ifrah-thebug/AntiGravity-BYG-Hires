@@ -23,7 +23,12 @@ export default function ContractSignCard({
   dateBusy,
   canEditFee = false,
   warnTalentEmail = false,
+  /** e.g. "Contract 1 of 2" when a hire has two contracts. */
+  position = null,
+  /** Extra action next to the document buttons (company contract editor). */
+  editSlot = null,
 }) {
+  const isCompany = contract.kind === 'client';
   const [signatureData, setSignatureData] = useState('');
   const [consent, setConsent] = useState(false);
   const [showDoc, setShowDoc] = useState(true);
@@ -44,7 +49,10 @@ export default function ContractSignCard({
             <FileSignature size={18} />
           </div>
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Independent Contractor Agreement</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">
+              {position ? `${position} · ` : ''}
+              {isCompany ? `${engagement?.clientName || 'Company'} — company contract` : 'BYG Hires Independent Contractor Agreement'}
+            </p>
             <p className="mt-1 text-lg font-black text-black">{title}</p>
             <p className="mt-1 text-sm font-medium text-gray-500">
               {counterpartLabel} · <Money value={f.salary_amount} currency={f.currency} /> / {f.cadence}
@@ -56,7 +64,7 @@ export default function ContractSignCard({
       </div>
 
       <div className="mt-5">
-        <SignatureSteps signatures={contract.signatures} />
+        <SignatureSteps signatures={contract.signatures} kind={contract.kind} />
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -66,7 +74,7 @@ export default function ContractSignCard({
         <button
           type="button"
           disabled={!contract.renderedHtml}
-          onClick={() => openContractPdf(contract.renderedHtml, `${title} — BYG Hires contract`)}
+          onClick={() => openContractPdf(contract.renderedHtml, `${title} — ${isCompany ? 'company' : 'BYG Hires'} contract`)}
           className={btn.small}
         >
           <FileDown size={12} /> Download PDF
@@ -81,6 +89,7 @@ export default function ContractSignCard({
             onSave={saveTerms}
           />
         ) : null}
+        {editSlot}
       </div>
       {showDoc ? (
         <div className="mt-3">
@@ -98,14 +107,15 @@ export default function ContractSignCard({
         <label className="mt-4 flex items-start gap-3 text-xs font-semibold text-gray-700">
           <input type="checkbox" className="mt-0.5 accent-[#ff3d3d]" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
           <span>
-            I have read and agree to this BYG Hires Independent Contractor Agreement, and I accept that my electronic signature is
+            I have read and agree to this{' '}
+            {isCompany ? `contract from ${engagement?.clientName || 'the company'}` : 'BYG Hires Independent Contractor Agreement'}, and I accept that my electronic signature is
             legally binding.
           </span>
         </label>
         <button
           type="button"
           disabled={!ready || busy}
-          onClick={() => onSign({ signatureData, consent: true })}
+          onClick={() => onSign({ signatureData, consent: true, ...(isCompany ? { documentHash: contract.docHash } : {}) })}
           className={`${btn.accent} mt-5 w-full sm:w-auto`}
         >
           <BusyLabel busy={busy} busyText="Signing…">

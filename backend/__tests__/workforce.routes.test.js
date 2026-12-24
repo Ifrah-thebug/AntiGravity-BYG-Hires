@@ -21,6 +21,8 @@ jest.mock('../src/middleware/requireAdmin', () => ({
 }));
 jest.mock('../src/services/workforce/notify');
 
+process.env.WORKFORCE_DEFAULT_FEE_PERCENT = '10';
+
 const express = require('express');
 const request = require('supertest');
 const workforce = require('../src/services/workforceService');
@@ -97,7 +99,7 @@ describe('Workforce routes', () => {
     expect(res.body.engagement.talentEmail).toBe(TALENT);
     expect(res.body.salary.bygFeePercent).toBe(10);
     expect((await clientHire({ talentId: 'nobody' })).body.code).toBe('TALENT_NOT_FOUND');
-    expect((await clientHire({ startDate: addDays(START, -45) })).body.code).toBe('INVALID_DATE');
+    expect((await clientHire({ startDate: '2026-02-30' })).body.code).toBe('INVALID_DATE');
   });
 
   test('strangers and the wrong party cannot sign', async () => {
@@ -118,7 +120,7 @@ describe('Workforce routes', () => {
     const b = await request(server).post(`/api/workforce/admin/contracts/${id}/sign`).set(admin).send({ signatureData: 'BYG Ops', consent: true });
     expect(b.body.contract.status).toBe('signed');
     const invoice = b.body.invoice;
-    expect(invoice.total).toBe(3300);
+    expect(invoice.total).toBe(3000);
 
     // Talent cannot see billing invoices.
     expect((await request(server).get(`/api/workforce/me/invoices/${invoice.id}`).set(as(TALENT))).status).toBe(403);
@@ -134,7 +136,7 @@ describe('Workforce routes', () => {
 
     const payouts = await request(server).get('/api/workforce/admin/payouts').set(admin);
     const payout = payouts.body.payouts[0];
-    expect(payout).toMatchObject({ status: 'pending', amount: 3000, talentEmail: TALENT });
+    expect(payout).toMatchObject({ status: 'pending', amount: 2700, talentEmail: TALENT });
     expect((await request(server).post(`/api/workforce/admin/payouts/${payout.id}/release`).set(admin).send({})).body.code).toBe('REFERENCE_REQUIRED');
     const released = await request(server).post(`/api/workforce/admin/payouts/${payout.id}/release`).set(admin).send({ reference: 'BANK-9' });
     expect(released.body.payout.status).toBe('sent');

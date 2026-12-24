@@ -198,7 +198,9 @@ export default function ContractRow({
   busy = false,
   onChangeDate,
   onChangeTerms,
+  editSlot = null,
 }) {
+  const isCompany = contract.kind === 'client';
   const [open, setOpen] = useState(false);
   const f = contract.filledFields || {};
   const title = engagement?.roleTitle || f.role_title || 'BYG Hires contract';
@@ -214,6 +216,7 @@ export default function ContractRow({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-black text-black">{title}</p>
+              <StatusBadge status={isCompany ? 'company' : 'byg'} label={isCompany ? 'Company contract' : 'BYG contract'} tone="gray" />
               <StatusBadge status={contract.status} label={contract.status === 'signed' ? 'Fully signed' : undefined} />
             </div>
             <p className="mt-1 text-[11px] font-medium text-gray-500">
@@ -222,7 +225,7 @@ export default function ContractRow({
             </p>
           </div>
         </div>
-        <SignatureSteps signatures={contract.signatures} />
+        <SignatureSteps signatures={contract.signatures} kind={contract.kind} />
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -232,7 +235,7 @@ export default function ContractRow({
         <button
           type="button"
           disabled={!contract.renderedHtml}
-          onClick={() => openContractPdf(contract.renderedHtml, `${title} — BYG Hires contract`)}
+          onClick={() => openContractPdf(contract.renderedHtml, `${title} — ${isCompany ? 'company' : 'BYG Hires'} contract`)}
           className={btn.small}
         >
           <FileDown size={12} /> Download PDF
@@ -247,6 +250,7 @@ export default function ContractRow({
             onSave={saveTerms}
           />
         ) : null}
+        {editSlot}
       </div>
 
       {open ? (

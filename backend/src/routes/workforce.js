@@ -1,10 +1,13 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const multer = require('multer');
 const { requireAdmin } = require('../middleware/requireAdmin');
 const { requireUser } = require('../middleware/requireUser');
 const workforce = require('../services/workforceService');
 const notify = require('../services/workforce/notify');
+const { normalizeSignatureData } = require('../services/workforce/bygContractTemplate');
 const { normalizeJobInput, assertStageChange, SUPPORTED_CURRENCIES } = require('../services/workforce/jobRules');
+const cc = require('../services/workforce/clientContract');
 const { isIsoDate, addDays, todayIso } = require('../services/workforce/periods');
 
 const router = express.Router();
@@ -23,6 +26,9 @@ const STATUS_BY_CODE = {
   ALREADY_SIGNED: 409,
   ALREADY_IN_PIPELINE: 409,
   CONTRACT_LOCKED: 409,
+  CONTRACT_CHANGED: 409,
+  USE_BYG_CONTRACT: 409,
+  DOCUMENT_TOO_LARGE: 413,
   STAGE_LOCKED: 409,
   ENGAGEMENT_ENDED: 409,
   NOT_PENDING: 409,
@@ -60,6 +66,7 @@ function fail(code, message) {
   throw err;
 }
 
+const publicResult = (r) => ({ ...r, contract: cc.publicContract(r.contract) });
 const actor = (req) => String(req.adminUser?.email || req.user?.email || '').trim().toLowerCase() || null;
 const userEmail = (req) => String(req.user?.email || '').trim().toLowerCase();
 
@@ -223,7 +230,7 @@ router.get('/admin/engagements/:id', requireAdmin, wrap(async (req, res) => {
   const engagement = await workforce.getEngagement(req.params.id);
   const contracts = await workforce.listContracts({ engagementId: req.params.id });
   const invoices = await workforce.listInvoices({ engagementId: req.params.id });
-  res.json({ engagement, contracts, invoices });
+  res.json({ engagement, contracts: contracts.map(cc.publicContract), invoices });
 }));
 
 router.post('/admin/engagements/:id/status', requireAdmin, wrap(async (req, res) => {
@@ -260,14 +267,14 @@ router.patch('/admin/settings', requireAdmin, wrap(async (req, res) => {
 
 /** Start date also moves the engagement + billing anchor, so it has its own endpoint. */
 router.patch('/admin/contracts/:id/start-date', requireAdmin, wrap(async (req, res) => {
-  res.json(await workforce.changeStartDate(req.params.id, req.body?.startDate, actor(req)));
+  res.json(publicResult(await workforce.changeStartDate(req.params.id, req.body?.startDate, actor(req))));
 }));
 
 /** Edit pay terms / start date before fully signed — regenerates contract live. */
 router.patch('/admin/contracts/:id/terms', requireAdmin, wrap(async (req, res) => {
   const b = req.body || {};
   res.json(
-    await workforce.updateContractTerms(
+    publicResult(await workforce.updateContractTerms(
       req.params.id,
       {
         startDate: b.startDate,
@@ -278,12 +285,12 @@ router.patch('/admin/contracts/:id/terms', requireAdmin, wrap(async (req, res) =
         cadence: b.cadence,
       },
       actor(req)
-    )
+    ))
   );
 }));
 
 router.post('/admin/contracts/:id/review', requireAdmin, wrap(async (req, res) => {
-  res.json({ contract: await workforce.reviewContract(req.params.id, actor(req)) });
+  res.json({ contract: cc.publicContract(await workforce.reviewContract(req.params.id, actor(req))) });
 }));
 
 /** BYG Hires countersignature (third party on the ICA). */
@@ -294,7 +301,7 @@ router.post('/admin/contracts/:id/sign', requireAdmin, wrap(async (req, res) => 
     ip: req.ip,
     signerEmail: actor(req),
   });
-  res.json({ contract, invoice: invoice || null });
+  res.json({ contract: cc.publicContract(contract), invoice: invoice || null });
 }));
 
 /** Issue invoices for every active engagement whose next period is due. */
@@ -421,7 +428,7 @@ router.get('/me/engagements', requireUser, wrap(async (req, res) => {
   const sigs = await workforce.listSignaturesFor(contracts.map((c) => c.id));
   res.json({
     engagements,
-    contracts: contracts.map((c) => ({ ...c, signatures: (sigs.get(c.id) || []).map(({ signatureData, ...s }) => s) })),
+    contracts: contracts.map((c) => ({ ...cc.publicContract(c), signatures: (sigs.get(c.id) || []).map(({ signatureData, ...s }) => s) })),
   });
 }));
 
@@ -442,10 +449,11 @@ router.post('/contracts/:id/sign', requireUser, sensitiveLimiter, wrap(async (re
     consent: req.body?.consent,
     ip: req.ip,
     signerEmail: userEmail(req),
+    documentHash: req.body?.documentHash,
   });
   const { invoice, ...contract } = result;
   // Billing invoices are for the client and BYG only.
-  res.json({ contract, invoice: role === 'client' ? invoice || null : null });
+  res.json({ contract: cc.publicContract(contract), invoice: role === 'client' ? invoice || null : null });
 }));
 
 // ─── Talent ─────────────────────────────────────────────────────────────────
@@ -500,6 +508,7 @@ router.get('/me/client', ...clientOnly, wrap(async (req, res) => {
     defaultFeePercent: await workforce.defaultFeePercent(),
     tapConfigured: info.tapConfigured,
     currencies: SUPPORTED_CURRENCIES,
+    platformTerms: cc.PLATFORM_TERMS,
   });
 }));
 
@@ -618,6 +627,112 @@ router.post('/me/contract-preview', ...clientOnly, wrap(async (req, res) => {
   res.json({ filledFields, renderedHtml: renderContractHtml(BYG_CONTRACT_HTML, filledFields), feePercent: v.fee });
 }));
 
+// ─── Client's own company contract ──────────────────────────────────────────
+const docxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } }).single('file');
+
+const receiveDocx = (req, res, next) =>
+  docxUpload(req, res, (err) => {
+    if (!err) return next();
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'That file is over 10 MB. Compress its images and try again.' : 'Upload failed — please try again.';
+    return res.status(400).json({ error: message, code: 'UPLOAD_FAILED' });
+  });
+
+/** What the editor needs: the editable parts plus the stylesheet and field names. */
+const editable = (document, extra = {}) => ({ document, styles: cc.DOCUMENT_CSS, fields: cc.FIELDS, signFields: cc.SIGN_FIELDS, hireFields: cc.HIRE_FIELDS, ...extra });
+
+/** null when there is no template, or the v4 migration has not been run yet. */
+async function ownTemplate(req) {
+  try {
+    return await workforce.getClientContractTemplate(req.client.id);
+  } catch (err) {
+    if (err.code === 'SCHEMA_MISSING') return null;
+    throw err;
+  }
+}
+
+router.get('/me/contract-template', ...clientOnly, wrap(async (req, res) => {
+  const t = await ownTemplate(req);
+  res.json({ template: t ? editable(t.document, { name: t.name, fileName: t.fileName, updatedAt: t.updatedAt }) : null });
+}));
+
+/** Convert an uploaded .docx for preview. Nothing is saved until PUT. */
+router.post('/me/contract-template/import', ...clientOnly, sensitiveLimiter, receiveDocx, wrap(async (req, res) => {
+  if (!req.file) fail('FILE_REQUIRED', 'Choose a Word (.docx) file');
+  const { importDocx } = require('../services/workforce/docxImport');
+  const { document, warnings } = await importDocx(req.file.buffer);
+  // Browsers send UTF-8 names that multer reads as latin1.
+  const fileName = Buffer.from(req.file.originalname || 'contract.docx', 'latin1').toString('utf8').slice(0, 200);
+  res.json(editable(cc.sanitizeDocument(document), { fileName, name: fileName.replace(/\.docx$/i, ''), warnings }));
+}));
+
+router.put('/me/contract-template', ...clientOnly, sensitiveLimiter, wrap(async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 140) || 'Company contract';
+  const fileName = String(req.body?.fileName || '').trim().slice(0, 200) || null;
+  // Saving from a hire: this talent's details become placeholders again.
+  const document = cc.toTemplateDocument(cc.sanitizeDocument(req.body?.document));
+  const t = await workforce.saveClientContractTemplate(req.client.id, { name, fileName, document }, req.client.email);
+  res.json({ template: editable(t.document, { name: t.name, fileName: t.fileName, updatedAt: t.updatedAt }) });
+}));
+
+router.delete('/me/contract-template', ...clientOnly, wrap(async (req, res) => {
+  await workforce.deleteClientContractTemplate(req.client.id, req.client.email);
+  res.json({ template: null });
+}));
+
+/**
+ * The company contract for one hire, filled with its terms (no DB write).
+ * Send `document` to refresh a draft that was already edited.
+ */
+router.post('/me/contract-draft', ...clientOnly, wrap(async (req, res) => {
+  const { validateEngagementInput } = require('../services/workforce/engine');
+  const { buildFilledFields } = require('../services/workforce/bygContractTemplate');
+  const source = req.body?.document || (await ownTemplate(req))?.document;
+  if (!source) fail('TEMPLATE_REQUIRED', 'Upload your company contract first');
+  const talent = await workforce.getTalentProfile(req.body?.talentId);
+  const v = validateEngagementInput(await clientHireInput(req, talent));
+  const filled = buildFilledFields({ ...v, talentName: talent.name }, { amount: v.amount, currency: v.currency, cadence: v.cadence, bygFeePercent: v.fee });
+  // Clients never see talent contact details before the hire.
+  filled.talent_email = null;
+  // `values` lets an open editor follow the hire form without replacing the client's edits.
+  res.json(editable(cc.fillForHire(cc.sanitizeDocument(source), filled, todayIso()), { values: cc.documentFields(filled) }));
+}));
+
+async function ownCompanyContract(req) {
+  const contract = await workforce.getContract(req.params.id);
+  const eng = await workforce.getEngagement(contract.engagementId);
+  if (eng.clientEmail !== req.client.email || contract.kind !== 'client') fail('NOT_FOUND', 'Contract not found');
+  return contract;
+}
+
+router.get('/me/contracts/:id/document', ...clientOnly, wrap(async (req, res) => {
+  const contract = await ownCompanyContract(req);
+  res.json(editable(contract.document, { documentHash: contract.docHash }));
+}));
+
+/** Rewrite any part of the company contract for one talent, until it is fully signed. */
+router.put('/me/contracts/:id/document', ...clientOnly, sensitiveLimiter, wrap(async (req, res) => {
+  const contract = await ownCompanyContract(req);
+  const r = await workforce.updateClientContractDocument(contract.id, req.body?.document, req.body?.documentHash, req.client.email);
+  res.json({ contract: cc.publicContract(r.contract), clearedRoles: r.clearedRoles, changed: r.changed });
+}));
+
+/** Which contracts to send with a hire, from the request body. */
+function contractChoice(req, feePercent) {
+  const mode = req.body?.contractMode || 'byg';
+  if (!cc.CONTRACT_MODES.includes(mode)) fail('INVALID_CONTRACT_MODE', 'Choose which contracts to send');
+  if (mode === 'byg') return {};
+  if (!req.body?.clientDocument) fail('TEMPLATE_REQUIRED', 'Prepare your company contract first');
+  if (mode === 'both') return { contractMode: mode, clientDocument: req.body.clientDocument };
+  if (req.body?.acceptPlatformTerms !== true || Number(req.body?.platformTermsVersion) !== cc.PLATFORM_TERMS.version) {
+    fail('PLATFORM_TERMS_REQUIRED', 'Accept the BYG Hires platform terms to send only your own contract');
+  }
+  return {
+    contractMode: mode,
+    clientDocument: req.body.clientDocument,
+    platformTerms: { ...cc.PLATFORM_TERMS, feePercent, acceptedBy: req.client.email, acceptedAt: new Date().toISOString(), ip: req.ip },
+  };
+}
+
 /** Client hires a particular talent from the directory (optionally for one of their jobs). */
 router.post('/me/hire', ...clientOnly, sensitiveLimiter, wrap(async (req, res) => {
   const talent = await workforce.getTalentProfile(req.body?.talentId);
@@ -626,8 +741,25 @@ router.post('/me/hire', ...clientOnly, sensitiveLimiter, wrap(async (req, res) =
     job = await workforce.getJob(req.body.jobId);
     if (job.clientEmail !== req.client.email) fail('NOT_FOUND', 'Job not found');
   }
-  const result = await workforce.hire({ ...(await clientHireInput(req, talent)), jobId: job?.id || null }, req.client.email, { job, talent });
-  res.status(result.created ? 201 : 200).json(result);
+  const terms = await clientHireInput(req, talent);
+  const input = { ...terms, ...contractChoice(req, terms.bygFeePercent), jobId: job?.id || null };
+  // Talent email is only known now; fill it if the document asks for it.
+  if (input.clientDocument) {
+    input.clientDocument = cc.applyFields(cc.sanitizeDocument(input.clientDocument), { talent_email: talent.email }).document;
+  }
+  // Check the signature before anything is created, so a bad one never leaves a half-made hire.
+  let clientSignature = null;
+  if (req.body?.signatureData != null || req.body?.consent != null) {
+    if (req.body.consent !== true) fail('CONSENT_REQUIRED', 'Tick the box to confirm you have read and agree to the contracts');
+    if (!normalizeSignatureData(req.body.signatureData)) fail('SIGNATURE_REQUIRED', 'Type your full name or draw a signature');
+    clientSignature = { signatureData: req.body.signatureData, consent: true, ip: req.ip };
+  }
+  const result = await workforce.hire(input, req.client.email, { job, talent, clientSignature });
+  res.status(result.created ? 201 : 200).json({
+    ...result,
+    contract: cc.publicContract(result.contract),
+    clientContract: cc.publicContract(result.clientContract),
+  });
 }));
 
 /** Client moves the start date before the contract is fully signed (past dates allowed). */
@@ -637,7 +769,7 @@ router.patch('/me/contracts/:id/start-date', ...clientOnly, wrap(async (req, res
   const contract = await workforce.getContract(req.params.id);
   const eng = await workforce.getEngagement(contract.engagementId);
   if (eng.clientEmail !== req.client.email) fail('NOT_FOUND', 'Contract not found');
-  res.json(await workforce.changeStartDate(contract.id, startDate, req.client.email));
+  res.json(publicResult(await workforce.changeStartDate(contract.id, startDate, req.client.email)));
 }));
 
 /**
@@ -653,7 +785,7 @@ router.patch('/me/contracts/:id/terms', ...clientOnly, wrap(async (req, res) => 
   const eng = await workforce.getEngagement(contract.engagementId);
   if (eng.clientEmail !== req.client.email) fail('NOT_FOUND', 'Contract not found');
   res.json(
-    await workforce.updateContractTerms(
+    publicResult(await workforce.updateContractTerms(
       contract.id,
       {
         startDate: b.startDate,
@@ -663,7 +795,7 @@ router.patch('/me/contracts/:id/terms', ...clientOnly, wrap(async (req, res) => 
         cadence: b.cadence,
       },
       req.client.email
-    )
+    ))
   );
 }));
 

@@ -30,7 +30,7 @@ export function openContractPdf(contractHtml, title = 'BYG Hires contract') {
 </head>
 <body>
 ${contractHtml}
-<script>window.onload=function(){try{window.focus();window.print();}catch(e){}}</script>
+<script>window.onload=function(){(document.fonts?document.fonts.ready:Promise.resolve()).then(function(){try{window.focus();window.print();}catch(e){}})}</script>
 </body>
 </html>`);
 }
