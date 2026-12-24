@@ -18,7 +18,7 @@ const {
 } = require('./bygContractTemplate');
 const cc = require('./clientContract');
 const { deterministicReview } = require('./aiContractReview');
-const { CADENCES, isIsoDate, todayIso, addDays, periodBounds, duePeriodIndexes } = require('./periods');
+const { CADENCES, isIsoDate, todayIso, addDays, addMonths, periodBounds, duePeriodIndexes } = require('./periods');
 
 const ENGAGEMENT_STATUSES = ['offered', 'contracted', 'active', 'paused', 'ended'];
 const OPEN_ENGAGEMENT = ['offered', 'contracted', 'active', 'paused'];
@@ -96,6 +96,36 @@ function assertSignerAllowed(eng, role, signerEmail) {
   assert(expected && email === expected, 'FORBIDDEN', `Only the ${role} on this engagement can sign as ${role}`);
 }
 
+const DEFAULT_PROBATION_MONTHS = 3;
+
+function probationMonthsOf(value) {
+  const months = value == null || value === '' ? DEFAULT_PROBATION_MONTHS : Number(value);
+  assert(Number.isInteger(months) && months >= 1 && months <= 12, 'INVALID_PROBATION', 'Probation must be 1 to 12 whole months');
+  return months;
+}
+
+function assertProbationPay(probationAmount, amount) {
+  assert(probationAmount <= amount, 'INVALID_PROBATION', 'Pay during probation cannot be more than the normal pay');
+}
+
+/** Probation part of a terms change. '' or null removes it; leaving it out keeps what is there. */
+function probationPatch(patch, salary, next) {
+  const amount = next.salaryAmount ?? salary.amount;
+  const had = salary.probationAmount != null;
+  if (patch.probationAmount === '' || patch.probationAmount === null) {
+    return had ? { probationAmount: null, probationMonths: null } : {};
+  }
+  if (patch.probationAmount === undefined) {
+    if (!had) return {};
+    assertProbationPay(salary.probationAmount, amount);
+    if (patch.probationMonths == null || patch.probationMonths === '') return {};
+    return { probationAmount: salary.probationAmount, probationMonths: probationMonthsOf(patch.probationMonths) };
+  }
+  const probationAmount = splitInclusiveTotal(patch.probationAmount, next.bygFeePercent ?? salary.bygFeePercent).contractor;
+  assertProbationPay(probationAmount, amount);
+  return { probationAmount, probationMonths: probationMonthsOf(patch.probationMonths ?? salary.probationMonths) };
+}
+
 /** Shared input validation for engagement creation (both stores). */
 function validateEngagementInput(input) {
   const talentEmail = normalizeEmail(input.talentEmail);
@@ -110,6 +140,10 @@ function validateEngagementInput(input) {
   assert(Number.isFinite(fee) && fee >= 0 && fee < 100, 'INVALID_FEE', 'BYG fee percent must be 0–99.99');
   // salaryAmount is the client all-in total (platform fee included).
   const inclusive = splitInclusiveTotal(input.salaryAmount, fee);
+  // Also an all-in total. Empty = same pay from day one.
+  const probationAmount =
+    input.probationAmount == null || input.probationAmount === '' ? null : splitInclusiveTotal(input.probationAmount, fee).contractor;
+  if (probationAmount != null) assertProbationPay(probationAmount, inclusive.contractor);
   const startDate = input.startDate || todayIso();
   assert(isIsoDate(startDate), 'INVALID_DATE', 'Start date must be YYYY-MM-DD');
   const roleTitle = String(input.roleTitle || 'Remote contractor').trim().slice(0, 140) || 'Remote contractor';
@@ -120,6 +154,8 @@ function validateEngagementInput(input) {
     amount: inclusive.contractor,
     clientTotal: inclusive.total,
     platformFeeAmount: inclusive.fee,
+    probationAmount,
+    probationMonths: probationMonthsOf(input.probationMonths),
     currency: String(input.currency || 'USD').toUpperCase(),
     cadence,
     fee,
@@ -131,7 +167,9 @@ function validateEngagementInput(input) {
 /** Invoice amounts + lines for one billing period (fee is % of client all-in total). */
 function buildPeriodInvoice(eng, salary, index) {
   const bounds = periodBounds(eng.startDate, salary.cadence, index);
-  const subtotal = roundMoney(salary.amount);
+  // A period is paid at the rate that applies on its first day.
+  const onProbation = salary.probationAmount != null && bounds.start < addMonths(eng.startDate, salary.probationMonths);
+  const subtotal = roundMoney(onProbation ? salary.probationAmount : salary.amount);
   const fee = platformFeeFromContractor(subtotal, salary.bygFeePercent);
   const total = roundMoney(subtotal + fee);
   const today = todayIso();
@@ -146,7 +184,7 @@ function buildPeriodInvoice(eng, salary, index) {
     dueDate: bounds.start > minDue ? bounds.start : minDue,
     lines: [
       {
-        description: `Contractor pay — ${eng.talentName || eng.talentEmail} (${bounds.start} → ${bounds.end})`,
+        description: `Contractor pay — ${eng.talentName || eng.talentEmail} (${bounds.start} → ${bounds.end})${onProbation ? ' · probation pay' : ''}`,
         amount: subtotal,
       },
       {
@@ -288,6 +326,8 @@ function createWorkforceEngine(seedStore) {
       id: uid(),
       engagementId: engagement.id,
       amount: v.amount,
+      probationAmount: v.probationAmount,
+      probationMonths: v.probationAmount == null ? null : v.probationMonths,
       currency: v.currency,
       cadence: v.cadence,
       bygFeePercent: v.fee,
@@ -562,6 +602,7 @@ function createWorkforceEngine(seedStore) {
     if (patch.roleTitle != null && String(patch.roleTitle).trim() !== '') {
       next.roleTitle = String(patch.roleTitle).trim().slice(0, 140);
     }
+    Object.assign(next, probationPatch(patch, salary, next));
     assert(
       Object.keys(next).length,
       'NO_FIELDS',
@@ -575,6 +616,9 @@ function createWorkforceEngine(seedStore) {
       ...(next.bygFeePercent != null ? { byg_fee_percent: String(next.bygFeePercent) } : {}),
       ...(next.currency ? { currency: next.currency } : {}),
       ...(next.cadence ? { cadence: next.cadence } : {}),
+      ...('probationAmount' in next
+        ? { probation_salary: String(next.probationAmount ?? ''), probation_months: String(next.probationMonths ?? '') }
+        : {}),
     };
     const sync = cc.planTermSync(siblings, changedFields); // throws before anything is changed
 
@@ -587,6 +631,10 @@ function createWorkforceEngine(seedStore) {
     }
     if (next.roleTitle) eng.roleTitle = next.roleTitle;
     if (next.salaryAmount != null) salary.amount = next.salaryAmount;
+    if ('probationAmount' in next) {
+      salary.probationAmount = next.probationAmount;
+      salary.probationMonths = next.probationMonths;
+    }
     if (next.bygFeePercent != null) salary.bygFeePercent = next.bygFeePercent;
     if (next.currency) salary.currency = next.currency;
     if (next.cadence) salary.cadence = next.cadence;
@@ -1253,6 +1301,7 @@ module.exports = {
   platformFeeFromContractor,
   assertSignerAllowed,
   validateEngagementInput,
+  probationPatch,
   buildPeriodInvoice,
   newInvoiceNumber,
   OPEN_ENGAGEMENT,

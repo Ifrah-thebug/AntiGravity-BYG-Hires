@@ -22,3 +22,18 @@ export function clientTotalFromContractor(contractorAmount, feePercent) {
   const fee = roundMoney((amount * p) / (100 - p));
   return roundMoney(amount + fee);
 }
+
+/** First day of normal pay. Same month arithmetic as the backend's periods.js. */
+function probationEnd(startDate, months) {
+  const [y, m, d] = String(startDate).split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m + Number(months), 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + Number(months), Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+
+/** { amount, until } while the hire is on lower probation pay, otherwise null. */
+export function probationNow(engagement, today = new Date().toISOString().slice(0, 10)) {
+  const s = engagement?.salary;
+  if (s?.probationAmount == null || !engagement.startDate) return null;
+  const until = probationEnd(engagement.startDate, s.probationMonths);
+  return today < until ? { amount: s.probationAmount, until } : null;
+}

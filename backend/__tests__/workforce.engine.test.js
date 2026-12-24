@@ -28,6 +28,31 @@ describe('Workforce HRIS engine', () => {
     engine = createWorkforceEngine();
   });
 
+  describe('probation pay', () => {
+    const totals = (terms, count) => {
+      const { engagement } = hireAndSign(engine, terms);
+      return Array.from({ length: count }, (_, i) => engine.issueInvoiceForPeriod(engagement.id, i).invoice.total);
+    };
+
+    test('bills the lower amount for the probation months, then the normal pay', () => {
+      // Starts on the 31st, so month ends are clamped.
+      expect(totals({ probationAmount: 2000, probationMonths: 3 }, 5)).toEqual([2000, 2000, 2000, 4000, 4000]);
+    });
+
+    test('weekly pay switches with the first week that starts after probation', () => {
+      expect(totals({ cadence: 'weekly', startDate: '2026-02-01', probationAmount: 2000, probationMonths: 1 }, 6)).toEqual([
+        2000, 2000, 2000, 2000, 4000, 4000,
+      ]);
+    });
+
+    test('rejects impossible probation terms', () => {
+      const base = { talentEmail: TALENT, clientName: 'Acme', clientEmail: CLIENT, salaryAmount: 1000 };
+      expect(() => engine.createEngagement({ ...base, probationAmount: 1001 })).toThrow(/cannot be more/);
+      expect(() => engine.createEngagement({ ...base, probationAmount: 0 })).toThrow(/greater than 0/);
+      expect(() => engine.createEngagement({ ...base, probationAmount: 500, probationMonths: 13 })).toThrow(/1 to 12/);
+    });
+  });
+
   describe('engagements', () => {
     test('creates engagement with salary schedule and a reviewed contract', () => {
       const { engagement, salary, contract, created } = engine.createEngagement({

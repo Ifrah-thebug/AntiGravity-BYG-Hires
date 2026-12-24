@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ProbationNote } from './ProbationFields';
 import { FileSignature, Eye, EyeOff, FileDown } from 'lucide-react';
 import SignatureCapture, { signatureReady } from '../SignatureCapture';
 import { openContractPdf } from '../../lib/openInvoicePdf';
@@ -56,6 +57,7 @@ export default function ContractSignCard({
             <p className="mt-1 text-lg font-black text-black">{title}</p>
             <p className="mt-1 text-sm font-medium text-gray-500">
               {counterpartLabel} · <Money value={f.salary_amount} currency={f.currency} /> / {f.cadence}
+              <ProbationNote fields={f} />
               {f.byg_fee_percent != null ? ` · fee ${f.byg_fee_percent}%` : ''} · starts {formatDate(f.start_date)}
             </p>
           </div>

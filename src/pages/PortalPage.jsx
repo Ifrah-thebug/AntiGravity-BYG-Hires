@@ -13,9 +13,11 @@ import PortalPortfolioEditor from '../components/PortalPortfolioEditor';
 import PortfolioSharingSettings from '../components/PortfolioSharingSettings';
 import PortalPortfolioShareButton from '../components/PortalPortfolioShareButton';
 import TalentIntroAvailability from '../components/TalentIntroAvailability';
-import TalentGuideModal, { TALENT_GUIDE_STORAGE_KEY } from '../components/TalentGuideModal';
+import TalentGuideModal, { ContractToSignCard, TALENT_GUIDE_STORAGE_KEY } from '../components/TalentGuideModal';
 import DirectoryTalentModal from '../components/DirectoryTalentModal';
 import AmbassadorReferredBadge from '../components/AmbassadorReferredBadge';
+import { contractsToSign } from '../lib/contractsToSign';
+import { fetchMyWorkforceEngagements } from '../lib/workforceApi';
 import { useAuth } from '../context/AuthContext';
 import { mapProfileToDirectoryTalent } from '../lib/liveDirectoryTalents';
 import { sanitizeTalentForPublicDisplay } from '../lib/talentVerification';
@@ -340,6 +342,7 @@ const PortalPage = () => {
   const justSubmitted = location.state?.justSubmitted;
   const portalUploadWarnings = location.state?.uploadWarnings;
   const [showGuideModal, setShowGuideModal] = useState(false);
+  const [unsignedContracts, setUnsignedContracts] = useState([]);
   const [showPublicProfile, setShowPublicProfile] = useState(false);
   const [portfolioOpenAdd, setPortfolioOpenAdd] = useState(false);
 
@@ -462,6 +465,23 @@ const PortalPage = () => {
       // ignore
     }
   }, [loadingProfile, user]);
+
+  // A waiting contract opens the popup on every visit, even if the guide was already seen.
+  useEffect(() => {
+    if (!user?.email) return undefined;
+    let alive = true;
+    fetchMyWorkforceEngagements()
+      .then((res) => {
+        if (!alive) return;
+        const waiting = contractsToSign(res, 'talent', user.email);
+        setUnsignedContracts(waiting);
+        if (waiting.length) setShowGuideModal(true);
+      })
+      .catch(() => {}); // the portal works without it; the talent also has the email
+    return () => {
+      alive = false;
+    };
+  }, [user?.email]);
 
   const fetchProfile = async () => {
     setLoadingProfile(true);
@@ -776,6 +796,8 @@ const PortalPage = () => {
             )}
           </div>
         )}
+
+        <ContractToSignCard contracts={unsignedContracts} />
 
         {directoryLive && (
           <div className="bg-green-50 border border-green-200 rounded-2xl p-5 flex items-center gap-4">
@@ -1195,6 +1217,7 @@ const PortalPage = () => {
 
       <TalentGuideModal
         open={showGuideModal}
+        contracts={unsignedContracts}
         onClose={closeGuide}
         connectCalendarUrl={connectCalendarUrl}
         calendarConnected={Boolean(profile?.cal_username)}

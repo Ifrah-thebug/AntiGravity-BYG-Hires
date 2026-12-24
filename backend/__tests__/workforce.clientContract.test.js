@@ -75,10 +75,11 @@ describe('importing a Word contract', () => {
 
   test('recognises blanks, pay and signature lines', () => {
     expect(result.fields.sort()).toEqual([
-      'client_signature', 'contract_date', 'id_number', 'probation_salary', 'role_title', 'salary_amount', 'start_date', 'talent_name', 'talent_signature',
+      'client_signature', 'contract_date', 'id_number', 'probation_length', 'probation_salary', 'role_title', 'salary_amount', 'start_date', 'talent_name', 'talent_signature',
     ]);
     const text = doc.body.replace(/<[^>]+>/g, '');
     expect(text).toContain('receive {{currency}} {{probation_salary}} per {{cadence}}.');
+    expect(text).toContain('probationary period of {{probation_length}}, which may be extended by three (3) months');
     expect(text).toContain('increase to {{currency}} {{salary_amount}} per {{cadence}}, plus a travel allowance of PKR 5,000 per month.');
   });
 
@@ -147,14 +148,15 @@ describe.each([['memory store', useMemory], ['supabase store', useSupabase]])('c
     expect(saved.body.template.name).toBe('Our Contract');
   }
 
-  async function hire(contractMode, extra = {}) {
+  async function hire(contractMode, { terms = {}, probation = '2,700', ...extra } = {}) {
     await saveTemplate();
-    const draft = (await call('post', '/me/contract-draft', CLIENT, TERMS)).body.document;
+    const draft = (await call('post', '/me/contract-draft', CLIENT, { ...TERMS, ...terms })).body.document;
     expect(draft.body).toContain('Alex Khan');
     expect(draft.body).toContain('1 December 2026');
     expect(draft.body.replace(/<[^>]+>/g, '')).toContain('increase to USD 2,700 per month');
-    draft.body = draft.body.replace('{{probation_salary}}', '1,500').replace('First duty', 'Answer the hotline').replace(/<p[^>]*>(?=[^<]*COMMENCEMENT|<strong>COMMENCEMENT)/, '<p>Extra clause for Alex.</p>$&');
-    return call('post', '/me/hire', CLIENT, { ...TERMS, contractMode, clientDocument: draft, ...extra });
+    expect(draft.body.replace(/<[^>]+>/g, '')).toContain(`receive USD ${probation} per month`); // same as the salary unless set
+    draft.body = draft.body.replace('First duty', 'Answer the hotline').replace(/<p[^>]*>(?=[^<]*COMMENCEMENT|<strong>COMMENCEMENT)/, '<p>Extra clause for Alex.</p>$&');
+    return call('post', '/me/hire', CLIENT, { ...TERMS, ...terms, contractMode, clientDocument: draft, ...extra });
   }
 
   async function mine(who) {
@@ -276,6 +278,58 @@ describe.each([['memory store', useMemory], ['supabase store', useSupabase]])('c
     expect((await call('patch', `/me/contracts/${byg.id}/terms`, CLIENT, { roleTitle: 'Other' })).body.code).toBe('CONTRACT_LOCKED');
     now = await mine(CLIENT);
     expect(now.engagement.roleTitle).toBe('Team manager');
+  });
+
+  test('lower probation pay is in both contracts and billed first', async () => {
+    const plain = (html) => html.replace(/<[^>]+>/g, '');
+    const res = await hire('both', { terms: { probationAmount: 2000, probationMonths: 3 }, probation: '1,800' });
+    expect(res.status).toBe(201);
+    let { byg, own } = await mine(CLIENT);
+    expect(plain(own.renderedHtml)).toContain('probationary period of three (3) months');
+    expect(plain(byg.renderedHtml)).toContain('The first 3 months, from 2026-12-01 to 2027-02-28');
+    expect(plain(byg.renderedHtml)).toContain('rate is 1800 USD');
+    expect(byg.status).toBe('ready_to_sign');
+
+    // Changing it later updates both; a pay change alone keeps the probation pay.
+    const terms = (body) => call('patch', `/me/contracts/${byg.id}/terms`, CLIENT, body);
+    expect((await terms({ probationAmount: 9000 })).body.code).toBe('INVALID_PROBATION');
+    expect((await terms({ salaryAmount: 4000 })).status).toBe(200);
+    expect(plain((await mine(CLIENT)).own.renderedHtml)).toContain('receive USD 1,800 per month');
+    expect((await terms({ salaryAmount: 3000, probationAmount: 1000, probationMonths: 2 })).status).toBe(200);
+    ({ byg, own } = await mine(CLIENT));
+    expect(plain(own.renderedHtml)).toContain('period of two (2) months');
+    expect(plain(own.renderedHtml)).toContain('receive USD 900 per month');
+    expect(plain(byg.renderedHtml)).toContain('rate is 900 USD');
+
+    await sign(byg, 'client');
+    await sign(byg, 'talent');
+    await bygSign(byg);
+    await sign(own, 'client');
+    await sign(own, 'talent');
+    await workforce.runBilling({ asOf: '2027-02-01', leadDays: 0 });
+    const { engagement } = await mine(CLIENT);
+    const invoices = await workforce.listInvoices({ engagementId: engagement.id });
+    const totals = invoices.sort((a, b) => a.periodIndex - b.periodIndex).map((i) => i.total);
+    expect(totals).toEqual([1000, 1000, 3000]);
+  });
+
+  test('removing probation pay restores the normal pay in both contracts', async () => {
+    await hire('both', { terms: { probationAmount: 2000 }, probation: '1,800' });
+    const { byg } = await mine(CLIENT);
+    expect((await call('patch', `/me/contracts/${byg.id}/terms`, CLIENT, { probationAmount: '' })).status).toBe(200);
+    const now = await mine(CLIENT);
+    expect(now.own.renderedHtml.replace(/<[^>]+>/g, '')).toContain('receive USD 2,700 per month');
+    expect(now.byg.renderedHtml).not.toContain('Probation.');
+    expect(now.byg.status).toBe('ready_to_sign');
+  });
+
+  test('a contract that states different pay than the hire is refused', async () => {
+    await saveTemplate();
+    const { document } = (await call('post', '/me/contract-draft', CLIENT, TERMS)).body;
+    document.body = document.body.replace(/(data-field="probation_salary"[^>]*>)2,700/, '$11,500');
+    const res = await call('post', '/me/hire', CLIENT, { ...TERMS, contractMode: 'both', clientDocument: document });
+    expect(res.body.code).toBe('PAY_MISMATCH');
+    expect((await mine(CLIENT)).engagement).toBeUndefined();
   });
 
   test('one client cannot see or edit another’s contract; talent cannot edit', async () => {

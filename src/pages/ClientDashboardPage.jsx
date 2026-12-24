@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Calendar, ArrowRight, Building2, Link as LinkIcon, AlertTriangle, Mic, Layers, CheckCircle2, Clock } from 'lucide-react';
+import { Calendar, ArrowRight, Building2, Link as LinkIcon, AlertTriangle, FileText, Mic, Layers, CheckCircle2, Clock } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useClientSchedulingTimezone } from '../hooks/useClientSchedulingTimezone';
@@ -262,6 +262,24 @@ export default function ClientDashboardPage() {
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div className="bg-white border border-gray-200 rounded-[2rem] shadow-xl p-6 md:p-8 mb-6 flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="w-10 h-10 shrink-0 rounded-2xl bg-red/5 border border-red/10 flex items-center justify-center text-red">
+                <FileText size={18} />
+              </div>
+              <div className="flex-1">
+                <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Company contract</p>
+                <p className="text-sm text-gray-600 font-medium">
+                  Have your own contract? Upload the Word file once, then edit and send it with any hire.
+                </p>
+              </div>
+              <Link
+                to="/client/workforce?tab=template"
+                className="px-7 py-3.5 rounded-xl font-black text-xs uppercase tracking-widest transition-colors flex items-center justify-center gap-2 bg-black text-white hover:bg-red"
+              >
+                Upload or edit <ArrowRight size={16} />
+              </Link>
             </div>
 
             <ClientInterviewsSection timeZone={timeZone} />

@@ -74,7 +74,7 @@ const Tool = ({ icon: Icon, label, onClick, text = false }) => (
 
 /** Every word, clause, heading and the letterhead can be changed. Read it with ref.getDocument(). */
 const CompanyContractEditor = forwardRef(function CompanyContractEditor(
-  { value, templateMode = false, talentName = '', hireHint = 'Pay, position and start date come from the hire details above.' },
+  { value, open = true, onOpen = null, templateMode = false, talentName = '', hireHint = '' },
   ref
 ) {
   const refs = { header: useRef(null), body: useRef(null), footer: useRef(null) };
@@ -157,7 +157,9 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
   useImperativeHandle(ref, () => ({
     getDocument: () => ({ ...Object.fromEntries(PARTS.map((k) => [k, fromEditorHtml(refs[k].current.innerHTML)])), layout }),
     /** Follow the hire form: pay, position, dates. */
-    setHireValues: (values) => setFields(Object.fromEntries(hireFields.filter((n) => values[n]).map((n) => [n, String(values[n])]))),
+    setHireValues: (values) => {
+      setFields(Object.fromEntries(hireFields.filter((n) => values[n]).map((n) => [n, String(values[n])])));
+    },
   }));
 
   const onInput = () => {
@@ -384,6 +386,11 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
       />
     </div>
   );
+  const toggle = (
+    <button type="button" onClick={() => onOpen(!open)} className={btn.small}>
+      {open ? 'Close' : 'Read & edit'}
+    </button>
+  );
   const divider = <span className="mx-1 h-5 w-px bg-gray-200" />;
 
   return (
@@ -391,9 +398,17 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
       <style>{value.styles}</style>
       <style>{EDITING_CSS}</style>
       {!templateMode && editableDetails.length ? (
-        <div ref={form} className="border-b border-gray-200 p-5">
-          <p className="text-sm font-black text-black">1. Fill in the details{talentName ? ` for ${talentName}` : ''}</p>
-          <p className="mt-1 text-[11px] font-medium text-gray-500">They are written into the contract as you type. {hireHint}</p>
+        <div ref={form} className={`p-4 ${open ? 'border-b border-gray-200' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-black text-black">{onOpen ? 'Your company contract' : 'Details'}</p>
+              <p className="text-[11px] font-medium text-gray-500">
+                {talentName ? `This copy is only for ${talentName}. ` : ''}
+                {hireHint}
+              </p>
+            </div>
+            {onOpen ? toggle : null}
+          </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {editableDetails.map((name) => (
               <Field key={name} label={value.fields[name] || name}>
@@ -402,7 +417,7 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
                   className={inputClass}
                   value={details[name]}
                   maxLength={200}
-                  placeholder={name === 'probation_salary' ? 'e.g. 300' : 'Not filled in'}
+                  placeholder="Not filled in"
                   onChange={(e) => setFields({ [name]: e.target.value })}
                 />
               </Field>
@@ -411,7 +426,9 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
           <p className="mt-4 text-xs font-medium text-gray-600">
             {[
               ['Position', details.role_title],
-              ['Pay', details.salary_amount && `${details.currency || ''} ${details.salary_amount} per ${details.cadence || 'period'}`],
+              ['Talent receives', details.salary_amount && `${details.currency || ''} ${details.salary_amount} per ${details.cadence || 'period'}`],
+              ['During probation', details.probation_salary && `${details.currency || ''} ${details.probation_salary}`],
+              ['Probation', details.probation_length],
               ['Starts', details.start_date],
             ]
               .filter(([, v]) => v)
@@ -421,9 +438,15 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
                 </span>
               ))}
           </p>
-          <p className="mt-5 text-sm font-black text-black">2. Change any clause below, if you need to</p>
+        </div>
+      ) : onOpen ? (
+        <div className="flex items-center justify-between gap-3 p-4">
+          <p className="text-sm font-black text-black">Your company contract</p>
+          {toggle}
         </div>
       ) : null}
+      {/* Stays mounted while closed: the document lives in here. */}
+      <div className={open ? '' : 'hidden'}>
       <div className="flex flex-wrap items-center gap-0.5 border-b border-gray-200 p-2">
         <Tool icon={Undo2} label="Undo" onClick={() => travel(-1)} />
         <Tool icon={Redo2} label="Redo" onClick={() => travel(1)} />
@@ -490,6 +513,7 @@ const CompanyContractEditor = forwardRef(function CompanyContractEditor(
           <div className="cc-foot">{cell('footer')}</div>
         </div>
       </div>
+      </div>
     </div>
   );
 });
@@ -543,7 +567,7 @@ export function EditCompanyContract({ contract, talentName = '', onSaved, onErro
         ref={editor}
         value={draft}
         talentName={talentName}
-        hireHint="To change pay, position or start date, use “Edit terms”."
+        hireHint="To change pay, probation, position or start date, use “Edit terms”."
       />
       <div className="flex flex-wrap gap-2">
         <button

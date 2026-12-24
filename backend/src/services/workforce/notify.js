@@ -164,10 +164,15 @@ async function contractUpdated(eng, { clearedRoles = [], actorEmail = null, term
       ? terms.bygFeePercent
       : salary.bygFeePercent;
   const start = terms?.startDate || eng.startDate;
+  const probation = terms && 'probationAmount' in terms ? terms : salary;
 
   const paragraphs = [
     `Contract terms for <strong>${role(eng)}</strong> (${who(eng)} → <strong>${escapeHtml(eng.clientName)}</strong>) were updated.`,
     `Start date: <strong>${escapeHtml(start)}</strong> · Pay: <strong>${money(amount, currency)}</strong> / ${escapeHtml(cadence)}${
+      probation.probationAmount != null
+        ? ` (first ${Number(probation.probationMonths)} month${Number(probation.probationMonths) === 1 ? '' : 's'}: <strong>${money(probation.probationAmount, currency)}</strong>)`
+        : ''
+    }${
       fee != null ? ` · Platform fee: <strong>${escapeHtml(String(fee))}%</strong>` : ''
     }.`,
     resign

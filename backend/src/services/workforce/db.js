@@ -13,6 +13,7 @@ const {
   splitInclusiveTotal,
   assertSignerAllowed,
   validateEngagementInput,
+  probationPatch,
   buildPeriodInvoice,
   newInvoiceNumber,
   OPEN_ENGAGEMENT,
@@ -47,7 +48,7 @@ function isMissingSchema(err) {
 /** Turn a PostgREST / Postgres error into one with a stable `code` for routes. */
 function dbError(error) {
   if (isMissingSchema(error)) {
-    const err = new Error('Workforce database is not migrated — run supabase/workforce_v3_production.sql, then workforce_v4_client_contracts.sql.');
+    const err = new Error('Workforce database is not migrated — run supabase/workforce_v3_production.sql, then workforce_v4_client_contracts.sql and workforce_v5_probation.sql.');
     err.code = 'SCHEMA_MISSING';
     return err;
   }
@@ -111,6 +112,8 @@ function mapSalary(row) {
     id: row.id,
     engagementId: row.engagement_id,
     amount: Number(row.amount),
+    probationAmount: row.probation_amount == null ? null : Number(row.probation_amount),
+    probationMonths: row.probation_months ?? null,
     currency: row.currency,
     cadence: row.cadence,
     bygFeePercent: Number(row.byg_fee_percent),
@@ -435,9 +438,13 @@ const supabaseStore = {
         cadence: v.cadence,
         byg_fee_percent: v.fee,
         effective_from: v.startDate,
+        // Omitted without probation pay so hires keep working before the v5 migration.
+        ...(v.probationAmount == null ? {} : { probation_amount: v.probationAmount, probation_months: v.probationMonths }),
       })
       .select('*')
       .single();
+    // Never leave a hire without its pay behind.
+    if (sErr) await supabaseAdmin.from('wf_engagements').delete().eq('id', eng.id);
     check(sErr);
 
     await audit('engagement.created', 'engagement', eng.id, { talentEmail: v.talentEmail, amount: v.amount }, actorEmail);
@@ -826,6 +833,7 @@ const supabaseStore = {
     if (patch.roleTitle != null && String(patch.roleTitle).trim() !== '') {
       next.roleTitle = String(patch.roleTitle).trim().slice(0, 140);
     }
+    Object.assign(next, probationPatch(patch, eng.salary, next));
     assert(
       Object.keys(next).length,
       'NO_FIELDS',
@@ -839,6 +847,9 @@ const supabaseStore = {
       ...(next.bygFeePercent != null ? { byg_fee_percent: String(next.bygFeePercent) } : {}),
       ...(next.currency ? { currency: next.currency } : {}),
       ...(next.cadence ? { cadence: next.cadence } : {}),
+      ...('probationAmount' in next
+        ? { probation_salary: String(next.probationAmount ?? ''), probation_months: String(next.probationMonths ?? '') }
+        : {}),
     };
     const sync = cc.planTermSync(siblings, changedFields); // throws before anything is changed
     const cleared = new Set();
@@ -877,6 +888,10 @@ const supabaseStore = {
     const salaryPatch = {};
     if (next.startDate) salaryPatch.effective_from = next.startDate;
     if (next.salaryAmount != null) salaryPatch.amount = next.salaryAmount;
+    if ('probationAmount' in next) {
+      salaryPatch.probation_amount = next.probationAmount;
+      salaryPatch.probation_months = next.probationMonths;
+    }
     if (next.bygFeePercent != null) salaryPatch.byg_fee_percent = next.bygFeePercent;
     if (next.currency) salaryPatch.currency = next.currency;
     if (next.cadence) salaryPatch.cadence = next.cadence;

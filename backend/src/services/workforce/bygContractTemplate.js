@@ -5,6 +5,8 @@
  * {{byg_fee_percent}}, {{company_name}}
  */
 
+const { addDays, addMonths } = require('./periods');
+
 const BYG_CONTRACT_NAME = 'BYG Hires Independent Contractor Agreement';
 const BYG_CONTRACT_VERSION = 2;
 
@@ -75,9 +77,21 @@ const BYG_CONTRACT_HTML = `
 </article>
 `.trim();
 
+const PROBATION_HTML = `
+  <p style="font-size:14px;"><strong>Probation.</strong> The first <strong>{{probation_months}}</strong>, from <strong>{{start_date}}</strong> to <strong>{{probation_end}}</strong>, are a probation period. For pay periods that begin on or before {{probation_end}}, Contractor’s rate is <strong>{{probation_salary}} {{currency}}</strong> per <strong>{{cadence}}</strong> period instead of the agreed rate above. The agreed rate applies to every pay period that begins after that date.</p>`;
+
 /** Field values come from client/admin input — always escaped before they reach HTML. */
 function renderContractHtml(templateHtml, fields = {}) {
-  return String(templateHtml || '').replace(/\{\{(\w+)\}\}/g, (_, key) => {
+  let template = String(templateHtml || '');
+  if (fields.probation_salary) {
+    // Goes right after the pay paragraph, so stored templates need no change.
+    const at = template.indexOf('</p>', template.indexOf('{{salary_amount}}'));
+    const cut = at < 0 ? template.length : at + 4;
+    template = template.slice(0, cut) + PROBATION_HTML + template.slice(cut);
+    const end = addDays(addMonths(fields.start_date, Number(fields.probation_months)), -1);
+    fields = { ...fields, probation_end: end, probation_months: `${fields.probation_months} month${Number(fields.probation_months) === 1 ? '' : 's'}` };
+  }
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     const val = fields[key];
     return val == null ? '' : escapeHtml(val);
   });
@@ -114,6 +128,9 @@ function buildFilledFields(eng, salary) {
     client_name: eng.clientName,
     client_email: eng.clientEmail || '',
     byg_fee_percent: String(salary.bygFeePercent ?? 0),
+    ...(salary.probationAmount == null
+      ? {}
+      : { probation_salary: String(salary.probationAmount), probation_months: String(salary.probationMonths) }),
   };
 }
 

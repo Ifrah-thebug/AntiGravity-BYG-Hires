@@ -3,6 +3,7 @@ import { ArrowRight, Eye, FileSignature, Search } from 'lucide-react';
 import { clientHireTalent, previewWorkforceContract } from '../../lib/workforceApi';
 import { splitInclusiveTotal } from '../../lib/workforceFee';
 import { BusyLabel, DocumentPreview, Field, Money, btn, inputClass } from './WorkforceUi';
+import { DEFAULT_PROBATION_MONTHS, ProbationFields, probationIssue } from './ProbationFields';
 import SignatureCapture, { signatureReady } from '../SignatureCapture';
 import HireContractsStep from './HireContractsStep';
 import TalentHrDetailsCard from './TalentHrDetailsCard';
@@ -34,6 +35,8 @@ export default function ClientHireWizard({
     jobId: initialJobId || '',
     roleTitle: '',
     salaryAmount: '',
+    probationAmount: '',
+    probationMonths: String(DEFAULT_PROBATION_MONTHS),
     currency: 'USD',
     cadence: 'monthly',
     startDate: today(),
@@ -45,6 +48,9 @@ export default function ClientHireWizard({
   const [accepted, setAccepted] = useState(false);
   const [signatureData, setSignatureData] = useState('');
   const [consent, setConsent] = useState(false);
+  const [companyOpen, setCompanyOpen] = useState(false);
+  const [companyRead, setCompanyRead] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const contractsStep = useRef(null);
   // A client who uploaded a contract normally wants both signed.
   const mode = contractMode || (companyTemplate ? 'both' : 'byg');
@@ -84,7 +90,20 @@ export default function ClientHireWizard({
 
   const gross = Number(terms.salaryAmount) || 0;
   const { total, fee, contractor } = splitInclusiveTotal(gross, defaultFeePercent);
-  const termsReady = Boolean(selected && gross > 0 && terms.roleTitle.trim() && terms.startDate);
+  const probationError = probationIssue(terms.probationAmount, gross);
+  const probation = !probationError && Number(terms.probationAmount) > 0 ? splitInclusiveTotal(Number(terms.probationAmount), defaultFeePercent) : null;
+  const termsReady = Boolean(selected && !probationError && gross > 0 && terms.roleTitle.trim() && terms.startDate);
+
+  const takeHome = (pay, receives) =>
+    pay > 0 ? (
+      <>
+        Talent receives{' '}
+        <strong className="text-black">
+          <Money value={receives} currency={terms.currency} />
+        </strong>
+        {defaultFeePercent > 0 ? ` after the ${defaultFeePercent}% BYG fee` : ''}
+      </>
+    ) : null;
 
   const body = () => ({
     talentId: selected.id,
@@ -92,12 +111,16 @@ export default function ClientHireWizard({
     roleTitle: terms.roleTitle.trim(),
     // All-in total — server splits to contractor net + platform fee.
     salaryAmount: gross,
+    probationAmount: probation ? probation.total : undefined,
+    probationMonths: Number(terms.probationMonths),
     currency: terms.currency,
     cadence: terms.cadence,
     startDate: terms.startDate,
   });
 
-  const contractsIssue = !termsReady
+  const contractsIssue = probationError
+    ? probationError
+    : !termsReady
     ? 'Enter the pay, position and start date first.'
     : mode === 'byg'
       ? null
@@ -111,7 +134,12 @@ export default function ClientHireWizard({
             ? 'Accept the BYG platform terms to continue.'
             : null;
   // Nobody signs a contract they were not shown.
-  const unread = mode !== 'client' && !preview ? 'Open and read the BYG contract above before signing.' : null;
+  const unread =
+    mode !== 'byg' && !companyRead
+      ? 'Open and read your company contract above before signing.'
+      : mode !== 'client' && !preview
+        ? 'Open and read the BYG contract above before signing.'
+        : null;
   const blocker =
     contractsIssue ||
     unread ||
@@ -121,14 +149,20 @@ export default function ClientHireWizard({
   const set = (k) => (e) => {
     setTerms((t) => ({ ...t, [k]: e.target.value }));
     setPreview('');
+    setCompanyRead(companyOpen); // an open contract updates in view; a closed one has to be read again
     setConsent(false);
   };
 
   const loadPreview = async () => {
+    if (preview) {
+      setPreviewOpen((v) => !v);
+      return;
+    }
     setBusy('preview');
     onError('');
     try {
       setPreview((await previewWorkforceContract(body())).renderedHtml || '');
+      setPreviewOpen(true);
     } catch (err) {
       onError(err.message);
     } finally {
@@ -171,9 +205,11 @@ export default function ClientHireWizard({
                 type="button"
                 onClick={() => {
                   if (String(t.id) !== String(selectedId)) {
-                    setTerms((prev) => ({ ...prev, roleTitle: '', salaryAmount: '' }));
+                    setTerms((prev) => ({ ...prev, roleTitle: '', salaryAmount: '', probationAmount: '' }));
                     setPreview('');
                     setDraft(null);
+                    setCompanyOpen(false);
+                    setCompanyRead(false);
                     setAccepted(false);
                     setConsent(false);
                   }
@@ -226,6 +262,8 @@ export default function ClientHireWizard({
           </div>
         ) : null}
 
+        <section className="rounded-2xl border border-gray-200 p-5">
+        <p className="mb-4 text-sm font-black text-black">1. Job and pay</p>
         <div className="grid gap-4 sm:grid-cols-2">
           {openJobs.length ? (
             <Field label="For job (optional)" className="sm:col-span-2">
@@ -239,7 +277,7 @@ export default function ClientHireWizard({
               </select>
             </Field>
           ) : null}
-          <Field label="Position / designation" className="sm:col-span-2">
+          <Field label="Position">
             <input
               className={inputClass}
               value={terms.roleTitle}
@@ -248,8 +286,12 @@ export default function ClientHireWizard({
               placeholder="e.g. Senior Support Specialist"
             />
           </Field>
-          <Field label="You pay (platform fee included)">
+          <Field label="Start date">
+            <input type="date" className={inputClass} value={terms.startDate} onChange={set('startDate')} />
+          </Field>
+          <Field label="You pay" hint={takeHome(total, contractor) || 'BYG’s platform fee is included in this amount.'}>
             <input
+              name="salaryAmount"
               className={inputClass}
               inputMode="decimal"
               value={terms.salaryAmount}
@@ -257,9 +299,6 @@ export default function ClientHireWizard({
               placeholder="e.g. 650"
             />
           </Field>
-          <p className="sm:col-span-2 -mt-2 text-[11px] font-medium text-gray-500">
-            Enter the all-in amount. BYG&apos;s platform fee is taken from this total — the contractor receives the rest.
-          </p>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Currency">
               <select className={inputClass} value={terms.currency} onChange={set('currency')}>
@@ -276,10 +315,17 @@ export default function ClientHireWizard({
               </select>
             </Field>
           </div>
-          <Field label="Start date">
-            <input type="date" className={inputClass} value={terms.startDate} onChange={set('startDate')} />
-          </Field>
+          <ProbationFields
+            className="sm:col-span-2 !gap-4"
+            amount={terms.probationAmount}
+            months={terms.probationMonths}
+            onAmount={set('probationAmount')}
+            onMonths={set('probationMonths')}
+            amountHint={(probation && takeHome(probation.total, probation.contractor)) || 'Leave empty if pay is the same.'}
+          />
+          {probationError ? <p className="-mt-2 text-[11px] font-semibold text-red sm:col-span-2">{probationError}</p> : null}
         </div>
+        </section>
 
         <HireContractsStep
           ref={contractsStep}
@@ -299,26 +345,37 @@ export default function ClientHireWizard({
           onAccepted={setAccepted}
           talentName={selected?.name}
           onError={onError}
-        />
-
-        <button
-          type="button"
-          disabled={!termsReady || busy}
-          onClick={loadPreview}
-          className={mode === 'client' ? 'hidden' : `${btn.secondary} mt-6`}
+          open={companyOpen}
+          onOpen={(v) => {
+            setCompanyOpen(v);
+            if (v) setCompanyRead(true);
+          }}
         >
-          <BusyLabel busy={busy === 'preview'} busyText="Preparing…">
-            <Eye size={14} /> Read the BYG contract
-          </BusyLabel>
-        </button>
-        {preview && mode !== 'client' ? (
-          <div className="mt-4">
-            <DocumentPreview html={preview} />
-          </div>
-        ) : null}
 
-        <div className="mt-8 rounded-2xl border border-gray-200 bg-gray-50 p-5">
-          <p className="text-sm font-black text-black">Sign &amp; hire</p>
+          {mode !== 'client' ? (
+            <div className="rounded-2xl border border-gray-200 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-black text-black">BYG Hires contract</p>
+                  <p className="text-[11px] font-medium text-gray-500">Filled in for you. Nothing to edit.</p>
+                </div>
+                <button type="button" disabled={!termsReady || busy} onClick={loadPreview} className={btn.small}>
+                  <BusyLabel busy={busy === 'preview'} busyText="Preparing…">
+                    <Eye size={12} /> {preview && previewOpen ? 'Close' : 'Read'}
+                  </BusyLabel>
+                </button>
+              </div>
+              {preview && previewOpen ? (
+                <div className="mt-4">
+                  <DocumentPreview html={preview} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </HireContractsStep>
+
+        <div className="mt-5 rounded-2xl border border-gray-200 p-5">
+          <p className="text-sm font-black text-black">3. Sign and hire</p>
           <p className="mb-4 mt-1 text-[11px] font-medium text-gray-500">
             {mode === 'both' ? 'One signature goes on both contracts. ' : ''}
             {selected?.name || 'The talent'} receives {mode === 'both' ? 'them' : 'the contract'} already signed by you.
@@ -350,31 +407,20 @@ export default function ClientHireWizard({
         <p className="mt-2 text-3xl font-black tracking-tight text-black">
           <Money value={total} currency={terms.currency} />
         </p>
-        <dl className="mt-5 space-y-2 text-sm">
-          <div className="flex justify-between font-medium text-gray-600">
-            <dt>Contractor receives</dt>
-            <dd className="font-black text-black">
-              <Money value={contractor} currency={terms.currency} />
-            </dd>
+        <p className="mt-1 text-[11px] font-medium text-gray-500">
+          Talent <Money value={contractor} currency={terms.currency} /> + BYG fee <Money value={fee} currency={terms.currency} /> ({defaultFeePercent}%)
+        </p>
+        {probation ? (
+          <div className="mt-4 rounded-xl bg-gray-50 px-3 py-3">
+            <p className="text-[11px] font-black text-black">
+              First {terms.probationMonths === '1' ? 'month' : `${terms.probationMonths} months`} (probation):{' '}
+              <Money value={probation.total} currency={terms.currency} />
+            </p>
+            <p className="mt-0.5 text-[11px] font-medium text-gray-500">
+              Talent <Money value={probation.contractor} currency={terms.currency} /> + BYG fee{' '}
+              <Money value={probation.fee} currency={terms.currency} />. Full pay starts after that automatically.
+            </p>
           </div>
-          <div className="flex justify-between font-medium text-gray-600">
-            <dt>BYG platform fee ({defaultFeePercent}%)</dt>
-            <dd className="font-black text-black">
-              <Money value={fee} currency={terms.currency} />
-            </dd>
-          </div>
-          <div className="flex justify-between border-t border-gray-100 pt-2 font-medium text-gray-600">
-            <dt>Invoice total</dt>
-            <dd className="font-black text-black">
-              <Money value={total} currency={terms.currency} />
-            </dd>
-          </div>
-        </dl>
-        {defaultFeePercent > 0 && gross > 0 ? (
-          <p className="mt-3 text-[11px] font-medium leading-relaxed text-gray-500">
-            Invoice will show <Money value={contractor} currency={terms.currency} /> contractor pay +{' '}
-            <Money value={fee} currency={terms.currency} /> ({defaultFeePercent}% platform fee).
-          </p>
         ) : null}
         <ol className="mt-6 space-y-2 border-t border-gray-100 pt-5 text-[11px] font-medium text-gray-500">
           <li>1. You sign once below. The talent is emailed {mode === 'both' ? 'both contracts' : 'the contract'} with your signature on.</li>

@@ -23,7 +23,7 @@ async function contractDocx() {
       numbered('The Employee is engaged as ________ &lt;script&gt;alert(1)&lt;/script&gt;.', 1),
       numbered('First duty', 2),
       numbered('Second duty', 2),
-      numbered('During probation, the Employee shall receive PKR 25,000 per month.', 1),
+      numbered('There is a probationary period of three (3) months, which may be extended by three (3) months. During probation, the Employee shall receive PKR 25,000 per month.', 1),
       numbered('Thereafter the salary shall increase to PKR 50,000 per month, plus a travel allowance of PKR 5,000 per month.', 1),
       p('________________'), p('Jane Boss'), p('Date: ________'),
       p('________________'), p('[Employee’s Full Name]'), p('Employee'), p('Date: ________'),

@@ -209,6 +209,16 @@ function payHits(text, found) {
   return hits;
 }
 
+/** "a probationary period of three (3) months" → the length follows the hire. Extensions stay as written. */
+function probationLengthHit(text, found) {
+  if (found.has('probation_length')) return [];
+  const m = /probation(?:ary)?(?:\s+period)?\s+(?:shall\s+be|will\s+be|is|of|for|lasts?)\s+(?:a\s+period\s+of\s+)?((?:[a-z]+\s*\(\s*\d{1,2}\s*\)|\d{1,2}|one|two|three|four|five|six|nine|twelve)[\s-]+months?)\b/i.exec(text);
+  if (!m) return [];
+  found.add('probation_length');
+  const end = m.index + m[0].length;
+  return [{ start: end - m[1].length, end, text: '{{probation_length}}' }];
+}
+
 const paraText = (p) => all(p, 'w:t').map((t) => t.textContent).join('');
 
 function replaceInParagraph(p, start, end, replacement) {
@@ -261,7 +271,7 @@ function markFields(paragraphs) {
         return { ...h, text: `${/\w$/.test(text.slice(0, h.start)) ? ' ' : ''}{{${h.field}}}` };
       });
     // Right to left, so earlier positions stay valid.
-    for (const h of [...hits, ...payHits(text, found)].sort((a, b) => b.start - a.start)) {
+    for (const h of [...hits, ...payHits(text, found), ...probationLengthHit(text, found)].sort((a, b) => b.start - a.start)) {
       replaceInParagraph(p, h.start, h.end, h.text);
     }
   }

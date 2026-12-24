@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, FileDown, FileSignature, Pencil } from 'lucide-react';
 import { openContractPdf } from '../../lib/openInvoicePdf';
 import { clientTotalFromContractor, splitInclusiveTotal } from '../../lib/workforceFee';
+import { DEFAULT_PROBATION_MONTHS, ProbationFields, ProbationNote, probationIssue } from './ProbationFields';
 import { BusyLabel, DocumentPreview, Money, SignatureSteps, StatusBadge, btn, formatDate, inputClass } from './WorkforceUi';
 
 /**
@@ -24,7 +25,12 @@ export function ContractTermsEditor({
   const storedContractor = Number(f.salary_amount || salary.amount || 0);
   const storedRole = f.role_title || engagement?.roleTitle || '';
   const [editing, setEditing] = useState(false);
+  const probationForm = (feePct) => ({
+    probationAmount: f.probation_salary ? String(clientTotalFromContractor(Number(f.probation_salary), feePct)) : '',
+    probationMonths: String(f.probation_months || DEFAULT_PROBATION_MONTHS),
+  });
   const [form, setForm] = useState({
+    ...probationForm(storedFee),
     roleTitle: storedRole,
     startDate: f.start_date || engagement?.startDate || '',
     salaryAmount: String(clientTotalFromContractor(storedContractor, storedFee) || ''),
@@ -41,6 +47,7 @@ export function ContractTermsEditor({
     const feePct = Number(f.byg_fee_percent ?? salary.bygFeePercent ?? 0);
     const contractor = Number(f.salary_amount || salary.amount || 0);
     setForm({
+      ...probationForm(feePct),
       roleTitle: f.role_title || engagement?.roleTitle || '',
       startDate: f.start_date || engagement?.startDate || '',
       salaryAmount: String(clientTotalFromContractor(contractor, feePct) || ''),
@@ -62,7 +69,8 @@ export function ContractTermsEditor({
   const set = (k) => (e) => setForm((prev) => ({ ...prev, [k]: e.target.value }));
   const amountOk = Number(form.salaryAmount) > 0;
   const feeOk = !canEditFee || (Number(form.bygFeePercent) >= 0 && Number(form.bygFeePercent) <= 100);
-  const canSave = form.roleTitle.trim() && form.startDate && amountOk && feeOk && !busy;
+  const probationError = probationIssue(form.probationAmount, form.salaryAmount);
+  const canSave = !probationError && form.roleTitle.trim() && form.startDate && amountOk && feeOk && !busy;
 
   return (
     <div className="w-full rounded-2xl border border-gray-200 bg-gray-50 p-4">
@@ -140,6 +148,14 @@ export function ContractTermsEditor({
           </select>
         </label>
       </div>
+      <ProbationFields
+        className="mt-3"
+        amount={form.probationAmount}
+        months={form.probationMonths}
+        onAmount={set('probationAmount')}
+        onMonths={set('probationMonths')}
+      />
+      {probationError ? <p className="mt-2 text-[11px] font-semibold text-red">{probationError}</p> : null}
       {signedCount > 0 && !warnTalentEmail ? (
         <p className="mt-3 text-[11px] font-semibold text-red">
           {signedCount} signature{signedCount > 1 ? 's' : ''} will be cleared — everyone signs the updated contract again. Talent is emailed the new version.
@@ -154,6 +170,9 @@ export function ContractTermsEditor({
               roleTitle: form.roleTitle.trim(),
               startDate: form.startDate,
               salaryAmount: Number(form.salaryAmount),
+              // Empty removes probation pay.
+              probationAmount: form.probationAmount.trim() === '' ? '' : Number(form.probationAmount),
+              probationMonths: Number(form.probationMonths),
               currency: form.currency,
               cadence: form.cadence,
             };
@@ -221,6 +240,7 @@ export default function ContractRow({
             </div>
             <p className="mt-1 text-[11px] font-medium text-gray-500">
               {counterpartLabel} · <Money value={f.salary_amount} currency={f.currency} /> / {f.cadence}
+              <ProbationNote fields={f} />
               {f.byg_fee_percent != null ? ` · fee ${f.byg_fee_percent}%` : ''} · starts {formatDate(f.start_date)}
             </p>
           </div>

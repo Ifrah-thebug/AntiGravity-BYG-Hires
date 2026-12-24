@@ -10,6 +10,7 @@ import {
   Check,
   ArrowRight,
   Mic,
+  FileSignature,
 } from 'lucide-react';
 
 const GUIDE_STEPS = [
@@ -45,7 +46,38 @@ const GUIDE_STEPS = [
   // },
 ];
 
-function GuideHeader({ doneById, visibleSteps, onClose }) {
+const contractWord = (n) => (n === 1 ? 'contract' : `${n} contracts`);
+
+/** Shown until every contract sent to this talent is signed. */
+export function ContractToSignCard({ contracts, onOpen }) {
+  if (!contracts?.length) return null;
+  const n = contracts.length;
+  const from = [...new Set(contracts.map((c) => c.filledFields?.client_name).filter(Boolean))].join(', ');
+  return (
+    <div className="rounded-2xl border-2 border-red bg-red/5 p-4">
+      <div className="flex items-start gap-3">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red text-white">
+          <FileSignature size={20} strokeWidth={2.25} />
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-black text-gray-900">You have {n === 1 ? 'a contract' : contractWord(n)} to sign</p>
+          <p className="mt-1 break-words text-xs font-medium text-gray-600">
+            {from ? `${from} wants to hire you. ` : ''}Your job starts once {n === 1 ? 'it is' : 'they are'} signed by everyone.
+          </p>
+        </div>
+      </div>
+      <Link
+        to="/talent/workforce?tab=contracts"
+        onClick={onOpen}
+        className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-red px-4 py-3 text-[10px] font-black uppercase tracking-widest text-white transition-colors hover:bg-black"
+      >
+        Read & sign <ArrowRight size={12} />
+      </Link>
+    </div>
+  );
+}
+
+function GuideHeader({ doneById, visibleSteps, contractCount, onClose }) {
   const completedCount = visibleSteps.filter((s) => doneById[s.id]).length;
   const totalSteps = visibleSteps.length;
   const floatIcons = [
@@ -155,7 +187,7 @@ function GuideHeader({ doneById, visibleSteps, onClose }) {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1, type: 'spring', stiffness: 300, damping: 24 }}
           >
-            Three quick wins
+            {contractCount ? `Your ${contractWord(contractCount)} ${contractCount === 1 ? 'is' : 'are'} here` : 'Three quick wins'}
           </motion.h2>
 
           <motion.p
@@ -164,7 +196,9 @@ function GuideHeader({ doneById, visibleSteps, onClose }) {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.18 }}
           >
-            Do these in order so clients can find you, trust your skills, and book intros.
+            {contractCount
+              ? 'Read and sign first. The steps below can wait.'
+              : 'Do these in order so clients can find you, trust your skills, and book intros.'}
           </motion.p>
 
           <motion.div
@@ -271,6 +305,7 @@ export default function TalentGuideModal({
   interviewCompleted = false,
   introSlotsPublished = false,
   onScrollToTimings,
+  contracts = [],
 }) {
   const visibleSteps = GUIDE_STEPS.filter(
     (step) => step.id !== 'voice-interview' || interviewUnlocked
@@ -327,9 +362,10 @@ export default function TalentGuideModal({
             className="bg-white rounded-t-[1.75rem] sm:rounded-[2rem] w-full sm:max-w-md max-h-[min(90dvh,720px)] overflow-hidden flex flex-col shadow-2xl border border-gray-100 border-b-0 sm:border-b"
             onClick={(e) => e.stopPropagation()}
           >
-            <GuideHeader doneById={doneById} visibleSteps={visibleSteps} onClose={onClose} />
+            <GuideHeader doneById={doneById} visibleSteps={visibleSteps} contractCount={contracts.length} onClose={onClose} />
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
+              <ContractToSignCard contracts={contracts} onOpen={onClose} />
               <ol className="space-y-2.5 list-none">
                 {visibleSteps.map((step, index) => (
                   <StepCard key={step.id} step={step} done={doneById[step.id]} index={index} />

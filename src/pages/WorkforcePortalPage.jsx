@@ -29,6 +29,9 @@ import {
 } from '../lib/workforceApi';
 import ContractSignCard from '../components/workforce/ContractSignCard';
 import ContractRow from '../components/workforce/ContractViewer';
+import { CurrentPay } from '../components/workforce/ProbationFields';
+import { contractsToSign } from '../lib/contractsToSign';
+import { clientTotalFromContractor, probationNow } from '../lib/workforceFee';
 import ClientHireWizard from '../components/workforce/ClientHireWizard';
 import CompanyContractPanel from '../components/workforce/CompanyContractPanel';
 import { EditCompanyContract } from '../components/workforce/CompanyContractEditor';
@@ -188,17 +191,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
   }, []);
 
   const needsMySig = useMemo(
-    () =>
-      byHireThenByg(contracts).filter((c) => {
-        if (!['ready_to_sign', 'partially_signed'].includes(c.status)) return false;
-        const eng = engagements.find((e) => e.id === c.engagementId);
-        if (!eng) return false;
-        const myRole = isClient ? 'client' : 'talent';
-        const isMine = isClient
-          ? String(eng.clientEmail || '').toLowerCase() === String(user?.email || '').toLowerCase()
-          : String(eng.talentEmail || '').toLowerCase() === String(user?.email || '').toLowerCase();
-        return isMine && !(c.signatures || []).some((s) => s.role === myRole && s.signedAt);
-      }),
+    () => contractsToSign({ contracts: byHireThenByg(contracts), engagements }, isClient ? 'client' : 'talent', user?.email),
     [contracts, engagements, isClient, user?.email]
   );
 
@@ -374,8 +367,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
                 <SignatureSteps key={c.id} signatures={c.signatures} kind={c.kind} />
               ))}
               <p className="text-sm font-black text-black">
-                <Money value={e.salary?.amount} currency={e.salary?.currency} />
-                <span className="text-[11px] font-medium text-gray-400"> / {e.salary?.cadence}</span>
+                <CurrentPay engagement={e} />
               </p>
             </div>
           </div>
@@ -447,7 +439,7 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
               <StatTile label="Active hires" value={active.length} icon={Users} onClick={() => setTab('contracts')} />
               <StatTile
                 label="Recurring cost"
-                value={<MoneyList entries={sumByCurrency(active, (e) => (e.salary?.amount || 0) * (1 + (e.salary?.bygFeePercent || 0) / 100))} />}
+                value={<MoneyList entries={sumByCurrency(active, (e) => clientTotalFromContractor(probationNow(e)?.amount ?? e.salary?.amount ?? 0, e.salary?.bygFeePercent))} />}
                 hint="Per billing period, incl. fee"
               />
               <StatTile
@@ -491,6 +483,22 @@ export default function WorkforcePortalPage({ roleHint = 'talent' }) {
               ) : (
                 teamList
               )}
+            </Card>
+            <Card>
+              <SectionTitle
+                icon={FileText}
+                title="Company contract"
+                hint={
+                  companyTemplate
+                    ? `${companyTemplate.name} is saved. You can edit and send it with any hire.`
+                    : 'Have your own contract? Upload the Word file once, then edit and send it with any hire.'
+                }
+                action={
+                  <button type="button" onClick={() => setTab('template')} className={companyTemplate ? btn.small : btn.primary}>
+                    {companyTemplate ? 'View & edit' : 'Upload contract'}
+                  </button>
+                }
+              />
             </Card>
           </div>
         ) : null}

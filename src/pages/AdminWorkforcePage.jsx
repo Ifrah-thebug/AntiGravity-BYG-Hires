@@ -74,6 +74,7 @@ import {
 } from '../lib/workforceApi';
 import { openContractPdf, openInvoicePdf } from '../lib/openInvoicePdf';
 import { splitInclusiveTotal } from '../lib/workforceFee';
+import { CurrentPay, DEFAULT_PROBATION_MONTHS, ProbationFields, probationIssue } from '../components/workforce/ProbationFields';
 
 const CURRENCIES = ['USD', 'AED', 'SAR', 'KWD', 'BHD', 'QAR', 'OMR', 'EGP', 'EUR', 'GBP'];
 const ADMIN_STAGES = ['shortlisted', 'intro', 'interview', 'offer', 'rejected', 'withdrawn'];
@@ -89,6 +90,8 @@ const emptyHire = {
   jobId: '',
   roleTitle: '',
   salaryAmount: '',
+  probationAmount: '',
+  probationMonths: String(DEFAULT_PROBATION_MONTHS),
   currency: 'USD',
   cadence: 'monthly',
   bygFeePercent: '',
@@ -146,7 +149,7 @@ function CountersignCard({ row, busy, onSign, onReview }) {
             {e.talentName || e.talentEmail} → {e.clientName}
           </p>
           <p className="mt-1 text-[11px] font-medium text-gray-500">
-            {e.roleTitle} · <Money value={e.salary?.amount} currency={e.salary?.currency} /> / {e.salary?.cadence} · fee {e.salary?.bygFeePercent}%
+            {e.roleTitle} · <CurrentPay engagement={e} /> · fee {e.salary?.bygFeePercent}%
           </p>
         </div>
         <SignatureSteps signatures={c?.signatures} />
@@ -270,7 +273,8 @@ function AdminHireForm({ talent, clients, jobs, defaultFee, onCreated, onError }
   const gross = Number(form.salaryAmount) || 0;
   const feePct = Number(form.bygFeePercent) || 0;
   const { total, fee, contractor } = splitInclusiveTotal(gross, feePct);
-  const ready = form.talentEmail && form.clientEmail && gross > 0 && form.roleTitle.trim();
+  const probationError = probationIssue(form.probationAmount, gross);
+  const ready = !probationError && form.talentEmail && form.clientEmail && gross > 0 && form.roleTitle.trim();
 
   const submit = async () => {
     setBusy(true);
@@ -404,6 +408,14 @@ function AdminHireForm({ talent, clients, jobs, defaultFee, onCreated, onError }
               </select>
             </Field>
           </div>
+          <ProbationFields
+            className="sm:col-span-2"
+            amount={form.probationAmount}
+            months={form.probationMonths}
+            onAmount={set('probationAmount')}
+            onMonths={set('probationMonths')}
+          />
+          {probationError ? <p className="-mt-2 text-[11px] font-semibold text-red sm:col-span-2">{probationError}</p> : null}
           <Field label="Platform fee for this hire only (%)">
             <input
               className={inputClass}
@@ -991,7 +1003,7 @@ const AdminWorkforcePage = () => {
                           <StatusBadge status={e.status} />
                         </div>
                         <p className="mt-1 text-[11px] font-medium text-gray-500">
-                          {e.roleTitle} · <Money value={e.salary?.amount} currency={e.salary?.currency} /> / {e.salary?.cadence} · fee {e.salary?.bygFeePercent}% · from{' '}
+                          {e.roleTitle} · <CurrentPay engagement={e} /> · fee {e.salary?.bygFeePercent}% · from{' '}
                           {formatDate(e.startDate)}
                           {e.endDate ? ` to ${formatDate(e.endDate)}` : ''}
                         </p>

@@ -214,6 +214,8 @@ router.post('/admin/engagements', requireAdmin, wrap(async (req, res) => {
       clientEmail: b.clientEmail,
       roleTitle: b.roleTitle,
       salaryAmount: b.salaryAmount,
+      probationAmount: b.probationAmount,
+      probationMonths: b.probationMonths,
       currency: b.currency,
       cadence: b.cadence,
       bygFeePercent: b.bygFeePercent ?? (await workforce.defaultFeePercent()),
@@ -280,6 +282,8 @@ router.patch('/admin/contracts/:id/terms', requireAdmin, wrap(async (req, res) =
         startDate: b.startDate,
         roleTitle: b.roleTitle,
         salaryAmount: b.salaryAmount,
+        probationAmount: b.probationAmount,
+        probationMonths: b.probationMonths,
         bygFeePercent: b.bygFeePercent,
         currency: b.currency,
         cadence: b.cadence,
@@ -607,6 +611,8 @@ async function clientHireInput(req, talent) {
     clientEmail: req.client.email,
     roleTitle: b.roleTitle || talent.jobTitle || 'Remote contractor',
     salaryAmount: b.salaryAmount,
+    probationAmount: b.probationAmount,
+    probationMonths: b.probationMonths,
     currency,
     cadence: b.cadence || 'monthly',
     bygFeePercent: await workforce.defaultFeePercent(),
@@ -622,7 +628,7 @@ router.post('/me/contract-preview', ...clientOnly, wrap(async (req, res) => {
   const v = validateEngagementInput(await clientHireInput(req, talent));
   const filledFields = buildFilledFields(
     { ...v, talentName: talent.name },
-    { amount: v.amount, currency: v.currency, cadence: v.cadence, bygFeePercent: v.fee }
+    { ...v, bygFeePercent: v.fee }
   );
   res.json({ filledFields, renderedHtml: renderContractHtml(BYG_CONTRACT_HTML, filledFields), feePercent: v.fee });
 }));
@@ -690,11 +696,13 @@ router.post('/me/contract-draft', ...clientOnly, wrap(async (req, res) => {
   if (!source) fail('TEMPLATE_REQUIRED', 'Upload your company contract first');
   const talent = await workforce.getTalentProfile(req.body?.talentId);
   const v = validateEngagementInput(await clientHireInput(req, talent));
-  const filled = buildFilledFields({ ...v, talentName: talent.name }, { amount: v.amount, currency: v.currency, cadence: v.cadence, bygFeePercent: v.fee });
+  const filled = buildFilledFields({ ...v, talentName: talent.name }, { ...v, bygFeePercent: v.fee });
+  filled.probation_months = v.probationMonths;
   // Clients never see talent contact details before the hire.
   filled.talent_email = null;
   // `values` lets an open editor follow the hire form without replacing the client's edits.
-  res.json(editable(cc.fillForHire(cc.sanitizeDocument(source), filled, todayIso()), { values: cc.documentFields(filled) }));
+  const values = cc.documentFields(filled);
+  res.json(editable(cc.fillForHire(cc.sanitizeDocument(source), filled, todayIso()), { values }));
 }));
 
 async function ownCompanyContract(req) {
@@ -712,6 +720,7 @@ router.get('/me/contracts/:id/document', ...clientOnly, wrap(async (req, res) =>
 /** Rewrite any part of the company contract for one talent, until it is fully signed. */
 router.put('/me/contracts/:id/document', ...clientOnly, sensitiveLimiter, wrap(async (req, res) => {
   const contract = await ownCompanyContract(req);
+  cc.assertPayMatches(cc.sanitizeDocument(req.body?.document), contract.filledFields);
   const r = await workforce.updateClientContractDocument(contract.id, req.body?.document, req.body?.documentHash, req.client.email);
   res.json({ contract: cc.publicContract(r.contract), clearedRoles: r.clearedRoles, changed: r.changed });
 }));
@@ -746,6 +755,8 @@ router.post('/me/hire', ...clientOnly, sensitiveLimiter, wrap(async (req, res) =
   // Talent email is only known now; fill it if the document asks for it.
   if (input.clientDocument) {
     input.clientDocument = cc.applyFields(cc.sanitizeDocument(input.clientDocument), { talent_email: talent.email }).document;
+    const v = require('../services/workforce/engine').validateEngagementInput(terms);
+    cc.assertPayMatches(input.clientDocument, { currency: v.currency, salary_amount: v.amount, probation_salary: v.probationAmount });
   }
   // Check the signature before anything is created, so a bad one never leaves a half-made hire.
   let clientSignature = null;
@@ -791,6 +802,8 @@ router.patch('/me/contracts/:id/terms', ...clientOnly, wrap(async (req, res) => 
         startDate: b.startDate,
         roleTitle: b.roleTitle,
         salaryAmount: b.salaryAmount,
+        probationAmount: b.probationAmount,
+        probationMonths: b.probationMonths,
         currency: b.currency,
         cadence: b.cadence,
       },

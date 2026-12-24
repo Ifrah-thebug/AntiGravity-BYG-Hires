@@ -28,6 +28,9 @@ function deterministicReview({ filledFields, salary, requiredFields }) {
         message: `Contract salary ${amt} does not match schedule ${salary.amount}`,
       });
     }
+    if (roundMoney(filledFields?.probation_salary || 0) !== roundMoney(salary.probationAmount || 0) || Number(filledFields?.probation_months || 0) !== Number(salary.probationMonths || 0)) {
+      findings.push({ severity: 'error', code: 'PROBATION_MISMATCH', message: 'Contract probation pay does not match the hire' });
+    }
     if (String(filledFields?.currency || '').toUpperCase() !== String(salary.currency || '').toUpperCase()) {
       findings.push({ severity: 'error', code: 'CURRENCY_MISMATCH', message: 'Currency mismatch vs salary schedule' });
     }

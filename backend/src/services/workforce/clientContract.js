@@ -27,9 +27,10 @@ const FIELDS = {
   id_number: 'CNIC / Passport number',
   reports_to: 'Reports to (line manager)',
   probation_salary: 'Pay during probation',
+  probation_length: 'Probation length',
 };
 /** Come from the hire itself; everything else is typed in by the client. */
-const HIRE_FIELDS = ['start_date', 'role_title', 'salary_amount', 'currency', 'cadence', 'client_name'];
+const HIRE_FIELDS = ['start_date', 'role_title', 'salary_amount', 'currency', 'cadence', 'client_name', 'probation_salary', 'probation_length'];
 /** May be sent as a blank line when the client does not know them yet. */
 const OPTIONAL_FIELDS = ['id_number', 'reports_to'];
 const BLANK_LINE = '____________________';
@@ -234,15 +235,22 @@ const longDate = (iso) => {
   return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 };
 
+const NUMBER_WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const money = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '');
+
 /** Same input as the BYG contract's fields, formatted for prose. */
 function documentFields(filled, { contractDate = null } = {}) {
-  const amount = Number(filled.salary_amount);
   const out = {
     start_date: filled.start_date ? longDate(filled.start_date) : '',
     talent_name: filled.talent_name,
     talent_email: filled.talent_email,
     role_title: filled.role_title,
-    salary_amount: Number.isFinite(amount) ? amount.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '',
+    salary_amount: money(filled.salary_amount),
+    // Without a lower probation rate, the normal pay applies from day one.
+    probation_salary: money(filled.probation_salary || filled.salary_amount),
+    probation_length: filled.probation_months
+      ? `${NUMBER_WORDS[filled.probation_months]} (${filled.probation_months}) month${Number(filled.probation_months) === 1 ? '' : 's'}`
+      : '',
     currency: filled.currency,
     cadence: { monthly: 'month', biweekly: 'two weeks', weekly: 'week' }[filled.cadence] || filled.cadence,
     client_name: filled.client_name,
@@ -384,12 +392,39 @@ function prepareForSigning(input) {
 function planTermSync(contracts, changedFilled) {
   return contracts
     .filter((c) => c.kind === 'client' && c.status !== 'void')
-    .map((contract) => ({ contract, ...applyFields(contract.document, documentFields(changedFilled)) }))
+    .map((contract) => {
+      const old = contract.filledFields || {};
+      const fields = documentFields(changedFilled);
+      if ('salary_amount' in changedFilled || 'probation_salary' in changedFilled) {
+        fields.probation_salary = money(
+          (changedFilled.probation_salary ?? old.probation_salary) || changedFilled.salary_amount || old.salary_amount
+        );
+      }
+      return { contract, ...applyFields(contract.document, fields) };
+    })
     .filter(({ contract, changed }) => {
       if (contract.status !== 'signed') return true;
       if (changed) fail('CONTRACT_LOCKED', 'The company contract for this hire is already fully signed with the current terms, so they cannot be changed');
       return false;
     });
+}
+
+/** Invoices follow the hire details, so the contract may not state a different pay in its pay fields. */
+function assertPayMatches(document, filled) {
+  const want = documentFields(filled);
+  const squash = (s) => String(s).replace(/[\s,]+/g, '');
+  const $ = load(`${document.header || ''}${document.body || ''}${document.footer || ''}`);
+  $('[data-field]').each((_, el) => {
+    const name = el.attribs['data-field'];
+    const text = $(el).text();
+    if (!['salary_amount', 'probation_salary', 'currency'].includes(name) || !want[name] || !text.trim() || text.includes('{{')) return;
+    if (squash(text) !== squash(want[name])) {
+      fail(
+        'PAY_MISMATCH',
+        `“${FIELDS[name]}” says ${text.trim().slice(0, 40)} in your contract, but the hire details say ${want[name]}. Invoices follow the hire details, so change the pay there instead.`
+      );
+    }
+  });
 }
 
 /** The signer must be signing the version they were shown. */
@@ -432,6 +467,7 @@ module.exports = {
   fillForHire,
   toTemplateDocument,
   planTermSync,
+  assertPayMatches,
   assertSameDocument,
   publicContract,
   renderDocument,
